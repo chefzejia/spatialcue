@@ -2,3 +2,10 @@
 *.swp
 .vscode/
 .idea/
+__pycache__/
+*.pyc
+bin/
+*.db
+*.db-wal
+*.db-shm
+.godot/

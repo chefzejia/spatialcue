@@ -13,6 +13,8 @@
 
 ```bash
 python3 scripts/verify_contracts.py
+go vet ./...
+go test -race -timeout 60s ./...
 ```
 
 ## 按需路由

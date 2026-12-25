@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SpatialCue Edge Host</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#1e293b; --border:#334155; --fg:#f1f5f9; --muted:#94a3b8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --accent:#38bdf8; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--border); background:#0b1220; }
+    header h1 { margin:0; font-size:17px; letter-spacing:0.3px; }
+    .badge { padding:3px 9px; border-radius:999px; font-size:12px; background:var(--panel); border:1px solid var(--border); }
+    .ok { color:var(--ok); border-color:var(--ok); }
+    .bad { color:var(--bad); border-color:var(--bad); }
+    .warn { color:var(--warn); border-color:var(--warn); }
+    .spacer { flex:1; }
+    main { padding:16px 18px; display:grid; gap:16px; max-width:1280px; margin:0 auto; }
+    section { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; overflow-x:auto; }
+    h2 { margin:0 0 10px; font-size:14px; color:var(--accent); text-transform:uppercase; letter-spacing:0.6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--border); white-space:nowrap; }
+    th { color:var(--muted); font-weight:600; }
+    button, input, select { background:#0f172a; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px; }
+    button { cursor:pointer; }
+    button:hover { border-color:var(--accent); }
+    button.danger { background:#450a0a; border-color:var(--bad); color:#fecaca; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+    .banner { padding:10px 14px; border-radius:8px; background:#450a0a; border:1px solid var(--bad); color:#fecaca; font-weight:600; }
+    .hidden { display:none; }
+    #loginBox { max-width:420px; margin:12vh auto; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:24px; }
+  </style>
+</head>
+<body>
+  <div id="loginBox" class="hidden">
+    <h2>SpatialCue Edge Host</h2>
+    <p style="color:var(--muted)">Enter operator token to unlock local console.</p>
+    <div class="row">
+      <input id="tok" type="password" placeholder="Operator token" style="flex:1">
+      <button onclick="login()">Sign in</button>
+    </div>
+    <p id="loginErr" style="color:var(--bad)"></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <header>
+      <h1>SpatialCue Edge Host</h1>
+      <span id="epochBadge" class="badge">epoch -</span>
+      <span id="countBadge" class="badge">0 headsets</span>
+      <div class="spacer"></div>
+      <button onclick="refresh()">Refresh</button>
+      <button id="estopBtn" class="danger" onclick="toggleVenueEstop()">Venue E-Stop</button>
+    </header>
+    <main>
+      <div id="circuitBanner" class="banner hidden"></div>
+
+      <section>
+        <h2>Headsets</h2>
+        <table>
+          <thead><tr><th>Device</th><th>Status</th><th>Online</th><th>Tracking</th><th>Network</th><th>Battery</th><th>Desired</th><th>Observed</th><th>Action</th></tr></thead>
+          <tbody id="headsetsBody"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>Quick Grant &amp; Launch</h2>
+        <div class="row">
+          <select id="launchZone"></select>
+          <select id="launchCart"></select>
+          <input id="launchSeats" placeholder="deviceId1,deviceId2" style="min-width:190px">
+          <button onclick="quickLaunch()">Issue Grant &amp; Launch</button>
+        </div>
+        <p id="launchMsg" style="color:var(--muted);margin:8px 0 0"></p>
+      </section>
+
+      <section>
+        <h2>Sessions</h2>
+        <table>
+          <thead><tr><th>Session</th><th>Status</th><th>Zone</th><th>Seats</th><th>Swaps</th><th>Actions</th></tr></thead>
+          <tbody id="sessionsBody"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>Safety Latches</h2>
+        <table>
+          <thead><tr><th>Latch</th><th>Scope</th><th>Target</th><th>Active</th><th>Reason</th><th>Action</th></tr></thead>
+          <tbody id="latchesBody"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>Closure Ledger (Append-Only)</h2>
+        <table>
+          <thead><tr><th>Record</th><th>Session</th><th>Outcome</th><th>Devices</th><th>Swaps</th><th>Started</th><th>Ended</th></tr></thead>
+          <tbody id="closuresBody"></tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+<script>
+let lastData = null;
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  if (res.status === 401) {
+    document.getElementById('app').classList.add('hidden');
+    document.getElementById('loginBox').classList.remove('hidden');
+    throw new Error('unauthorized');
+  }
+  const txt = await res.text();
+  const data = txt ? JSON.parse(txt) : null;
+  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  return data;
+}
+
+async function login() {
+  const errEl = document.getElementById('loginErr');
+  errEl.textContent = '';
+  try {
+    await api('/api/v1/auth/login', 'POST', { token: document.getElementById('tok').value });
+    document.getElementById('loginBox').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    await refresh();
+  } catch (e) {
+    errEl.textContent = e.message;
+  }
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function render(ov) {
+  lastData = ov;
+  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  document.getElementById('epochBadge').textContent = 'epoch ' + ov.hostEpoch;
+  document.getElementById('countBadge').textContent = ov.headsets.length + ' headsets';
+
+  const cb = document.getElementById('circuitBanner');
+  if (ov.circuitOpen) {
+    cb.classList.remove('hidden');
+    cb.textContent = 'LEDGER WRITE CIRCUIT OPEN: ' + ov.circuitReason;
+  } else {
+    cb.classList.add('hidden');
+  }
+
+  const venueStop = ov.latches.find(l => l.scope === 'venue' && l.active);
+  document.getElementById('estopBtn').textContent = venueStop ? 'Clear Venue E-Stop' : 'Venue E-Stop';
+
+  document.getElementById('headsetsBody').innerHTML = ov.headsets.map(h => {
+    const t = h.telemetry || {};
+    const d = h.desired || {};
+    const o = h.observed || {};
+    const onlineBadge = h.online ? '<span class="badge ok">online</span>' : '<span class="badge bad">offline</span>';
+    const act = h.registration.status === 'active'
+      ? `<button class="danger" onclick="revoke('${esc(h.registration.deviceId)}')">Revoke</button>`
+      : '-';
+    return `<tr>
+      <td>${esc(h.registration.deviceId)}</td>
+      <td>${esc(h.registration.status)}</td>
+      <td>${onlineBadge}</td>
+      <td>${esc(t.trackingHealth || '-')}</td>
+      <td>${esc(t.networkHealth || '-')}</td>
+      <td>${t.batteryPercent ?? '-'}%</td>
+      <td>${esc(d.mode || '-')} g${d.generation ?? 0}</td>
+      <td>${esc(o.mode || '-')} g${o.appliedGeneration ?? 0}</td>
+      <td>${act}</td>
+    </tr>`;
+  }).join('');
+
+  const zSel = document.getElementById('launchZone');
+  if (!zSel.dataset.loaded || zSel.options.length !== ov.zones.length) {
+    zSel.innerHTML = ov.zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)} (${esc(z.anchorCapability)})</option>`).join('');
+    zSel.dataset.loaded = '1';
+  }
+  const cSel = document.getElementById('launchCart');
+  if (!cSel.dataset.loaded || cSel.options.length !== ov.cartridges.length) {
+    cSel.innerHTML = ov.cartridges.map(c => `<option value="${esc(c.manifestHash)}">${esc(c.title)} (${esc(c.releaseId)})</option>`).join('');
+    cSel.dataset.loaded = '1';
+  }
+
+  document.getElementById('sessionsBody').innerHTML = ov.sessions.map(s => {
+    const seats = s.seats.map(x => `#${x.seatIndex}:${x.deviceId}`).join(', ');
+    let acts = '';
+    if (s.status === 'staging' || s.status === 'ready_barrier') {
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/start')">Start</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/abort')">Abort</button>`;
+    } else if (s.status === 'running') {
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/pause')">Pause</button> `;
+      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">Swap</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">Close</button>`;
+    } else if (s.status === 'paused') {
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/resume')">Resume</button> `;
+      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">Swap</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'aborted'})">Close</button>`;
+    } else if (s.status === 'ending') {
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">Retry Close</button>`;
+    }
+    return `<tr><td>${esc(s.sessionId)}</td><td>${esc(s.status)}</td><td>${esc(s.zoneId)}</td><td>${esc(seats)}</td><td>${s.swapHistory.length}</td><td>${acts}</td></tr>`;
+  }).join('');
+
+  document.getElementById('latchesBody').innerHTML = ov.latches.map(l => {
+    const act = l.active ? `<button onclick="clearLatch('${esc(l.latchId)}','${esc(l.scope)}','${esc(l.targetId || '')}')">Clear</button>` : '-';
+    return `<tr><td>${esc(l.latchId)}</td><td>${esc(l.scope)}</td><td>${esc(l.targetId || '*')}</td><td>${l.active ? 'YES' : 'no'}</td><td>${esc(l.reason)}</td><td>${act}</td></tr>`;
+  }).join('');
+
+  document.getElementById('closuresBody').innerHTML = ov.closures.map(r =>
+    `<tr><td>${esc(r.recordId)}</td><td>${esc(r.sessionId)}</td><td>${esc(r.outcome)}</td><td>${esc((r.participatingDeviceIds||[]).join(','))}</td><td>${(r.seatSwaps||[]).length}</td><td>${esc(r.startedAt)}</td><td>${esc(r.endedAt)}</td></tr>`
+  ).join('');
+}
+
+async function refresh() {
+  try { render(await api('/api/v1/overview')); } catch (_) {}
+}
+
+async function post(path, body = {}) {
+  try { await api(path, 'POST', body); await refresh(); }
+  catch (e) { alert(e.message); }
+}
+
+async function revoke(id) {
+  if (!confirm('Revoke headset ' + id + '?')) return;
+  await post('/api/v1/headsets/' + encodeURIComponent(id) + '/revoke');
+}
+
+async function toggleVenueEstop() {
+  const venueStop = lastData && lastData.latches.find(l => l.scope === 'venue' && l.active);
+  if (venueStop) {
+    if (!confirm('Clear venue E-Stop?')) return;
+    await post('/api/v1/latches', { latchId: venueStop.latchId, scope: 'venue', active: false, reason: 'operator_clear' });
+    return;
+  }
+  if (!confirm('TRIGGER VENUE-WIDE EMERGENCY STOP?')) return;
+  if (!confirm('Confirm again: stop ALL active headsets immediately?')) return;
+  await post('/api/v1/latches', { latchId: 'venue_estop', scope: 'venue', active: true, reason: 'operator_estop' });
+}
+
+async function clearLatch(id, scope, targetId) {
+  const payload = { latchId: id, scope, active: false, reason: 'operator_clear' };
+  if (targetId) payload.targetId = targetId;
+  await post('/api/v1/latches', payload);
+}
+
+async function swapPrompt(sid) {
+  const seatIndex = Number(prompt('Seat index to swap:', '0'));
+  const fromDeviceId = prompt('From deviceId:');
+  const toDeviceId = prompt('Replacement deviceId:');
+  if (!fromDeviceId || !toDeviceId) return;
+  await post('/api/v1/sessions/' + encodeURIComponent(sid) + '/swap', { seatIndex, fromDeviceId, toDeviceId, reason: 'operator_swap' });
+}
+
+async function quickLaunch() {
+  const msg = document.getElementById('launchMsg');
+  msg.textContent = '';
+  try {
+    const mh = document.getElementById('launchCart').value;
+    const zoneId = document.getElementById('launchZone').value;
+    const ids = document.getElementById('launchSeats').value.split(',').map(s => s.trim()).filter(Boolean);
+    const cart = lastData.cartridges.find(c => c.manifestHash === mh);
+    if (!cart || !zoneId || !ids.length) throw new Error('Select zone, cartridge, and device IDs');
+    const gid = 'gr_' + Date.now();
+    await api('/api/v1/grants', 'POST', { grantId: gid, issuer: 'web_ops', experienceId: cart.experienceId, seatCount: ids.length });
+    const sid = 'ses_' + Date.now();
+    await api('/api/v1/sessions', 'POST', {
+      sessionId: sid, grantIds: [gid], zoneId, manifestHash: mh,
+      seats: ids.map((d, i) => ({ seatIndex: i, deviceId: d })),
+    });
+    msg.textContent = 'Launched ' + sid;
+    await refresh();
+  } catch (e) {
+    msg.textContent = 'Error: ' + e.message;
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+package orchestrator
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chefzejia/spatialcue/internal/core"
+	"github.com/chefzejia/spatialcue/internal/ledger"
+	"github.com/chefzejia/spatialcue/internal/rtplane"
+)
+
+func setupTestOrch(t *testing.T) (*Orchestrator, *ledger.Ledger, *rtplane.SafetyServer, *rtplane.RoomManager, *time.Time) {
+	t.Helper()
+	l, err := ledger.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	srv, err := rtplane.NewSafetyServer("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	rm := rtplane.NewRoomManager()
+	o, err := New(l, srv, rm, 5*time.Second, 30000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	o.SetClock(func() time.Time { return clock })
+	rm.SetClock(func() time.Time { return clock })
+	return o, l, srv, rm, &clock
+}
+
+func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
+	o, l, _, _, clock := setupTestOrch(t)
+
+	if err := l.UpsertZone(core.SpaceZone{
+		ZoneID: "z_hall", Label: "Hall", WidthM: 10, DepthM: 10,
+		AnchorCapability: "shared_venue_origin", TrackingMapID: "map_1", MaxConcurrentHeadsets: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := core.ExperienceCartridge{
+		ExperienceID: "exp_1", ReleaseID: "rel_1", Title: "Demo",
+		Runtime: core.RuntimeTarget{RuntimeKind: "rt", RuntimeVersion: "abi-1"},
+		Entrypoint: "main.pck", InteractionModel: "interactive", NominalDurationSeconds: 180,
+		SpaceRequirement: core.SpaceRequirement{MinWidthM: 2, MinDepthM: 2, AnchorRequirement: "shared_venue_origin", MinPlayers: 1, MaxPlayers: 2},
+		Assets: []core.ContentBlob{{Path: "main.pck", SHA256: "sha256:" + strings.Repeat("a", 64), Bytes: 10}},
+	}
+	mh, _ := core.ComputeManifestHash(c)
+	c.ManifestHash = mh
+	if err := l.RegisterCartridge(c, 1024); err != nil {
+		t.Fatal(err)
+	}
+
+	fp1 := "sha256:" + strings.Repeat("1", 64)
+	fp2 := "sha256:" + strings.Repeat("2", 64)
+	if _, err := o.EnrollHeadset(core.HeadsetRegistration{DeviceID: "hd_1", HardwareProfile: "gen1", CredentialFingerprint: fp1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.EnrollHeadset(core.HeadsetRegistration{DeviceID: "hd_2", HardwareProfile: "gen1", CredentialFingerprint: fp2}); err != nil {
+		t.Fatal(err)
+	}
+	exp := clock.Add(time.Hour).Format(time.RFC3339)
+	if _, _, err := l.IssueGrant(core.AccessGrant{GrantID: "gr_1", Issuer: "pos", ExperienceID: "exp_1", SeatCount: 2, ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Launch fails when telemetry is missing.
+	req := ledger.SessionCreateRequest{
+		SessionID: "ses_1", GrantIDs: []string{"gr_1"}, ZoneID: "z_hall", ManifestHash: mh,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_1"}},
+	}
+	if _, err := o.LaunchSession(req); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition without telemetry, got %v", err)
+	}
+
+	// Fresh telemetry with ready tracking allows launch.
+	tel := core.DeviceTelemetry{
+		DeviceID: "hd_1", BootID: "b1", UptimeMs: 1000,
+		InstalledRuntimes: []core.InstalledRuntime{{RuntimeKind: "rt", RuntimeVersion: "abi-1"}},
+		BatteryPercent: 90, FreeStorageBytes: 1000000, TrackingMapID: "map_1",
+		TrackingHealth: "ready", NetworkHealth: "ok", CachedManifestHashes: []string{mh},
+	}
+	if err := o.RecordTelemetry(tel); err != nil {
+		t.Fatal(err)
+	}
+	// Stale telemetry rejected!
+	*clock = clock.Add(6 * time.Second)
+	if _, err := o.LaunchSession(req); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition with stale telemetry, got %v", err)
+	}
+	// Refresh telemetry and launch.
+	if err := o.RecordTelemetry(tel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.LaunchSession(req); err != nil {
+		t.Fatalf("LaunchSession failed: %v", err)
+	}
+
+	dStage, err := o.DesiredStateFor("hd_1")
+	if err != nil || dStage.Mode != "stage" || dStage.LeaseDurationMs == nil {
+		t.Fatalf("expected stage desired state with lease, got %+v err %v", dStage, err)
+	}
+
+	// Renewal must NOT increment generation.
+	ren, ok, err := o.RenewalFor("hd_1")
+	if err != nil || !ok || ren.Generation != dStage.Generation || ren.HostEpoch != dStage.HostEpoch {
+		t.Fatalf("unexpected renewal: %+v ok=%v err=%v", ren, ok, err)
+	}
+
+	// Device reports ready -> auto-transitions session to running!
+	if err := o.HandleObserved(core.DeviceObservedState{
+		DeviceID: "hd_1", BootID: "b1", UptimeMs: 2000,
+		AppliedHostEpoch: dStage.HostEpoch, AppliedGeneration: dStage.Generation,
+		Mode: "ready", ActiveSessionID: "ses_1", ActiveManifestHash: mh,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sRun, _ := l.GetSession("ses_1")
+	if sRun.Status != "running" {
+		t.Fatalf("expected auto-start to running, got %s", sRun.Status)
+	}
+	if err := o.SetPreload("hd_1", []string{mh}); err != nil {
+		t.Fatal(err)
+	}
+	dRun, _ := o.DesiredStateFor("hd_1")
+	if len(dRun.PreloadManifestHashes) != 0 || dRun.Mode != "running" {
+		t.Fatalf("running desired must omit preloadManifestHashes: %+v", dRun)
+	}
+
+	// Device reports completed -> auto-closes session and writes ClosureRecord.
+	if err := o.HandleObserved(core.DeviceObservedState{
+		DeviceID: "hd_1", BootID: "b1", UptimeMs: 182000,
+		AppliedHostEpoch: dRun.HostEpoch, AppliedGeneration: dRun.Generation,
+		Mode: "completed", CompletedSessionID: "ses_1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sClosed, _ := l.GetSession("ses_1")
+	if sClosed.Status != "closed" {
+		t.Fatalf("expected auto-closed session, got %s", sClosed.Status)
+	}
+	closures, _ := l.ListClosures()
+	if len(closures) != 1 || closures[0].Outcome != "completed" {
+		t.Fatalf("unexpected closures: %+v", closures)
+	}
+
+	// Venue SafetyLatch overrides idle desired state -> emergency_stop without lease.
+	if err := l.UpsertSafetyLatch(core.SafetyLatch{
+		LatchID: "lat_v", Scope: "venue", Active: true, Reason: "estop",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dStop, _ := o.DesiredStateFor("hd_1")
+	if dStop.Mode != "emergency_stop" || dStop.LeaseDurationMs != nil {
+		t.Fatalf("expected emergency_stop without lease, got %+v", dStop)
+	}
+
+	// Revoke hd_2 -> VerifyDeviceCredential immediately returns false.
+	if !o.VerifyDeviceCredential("hd_2", fp2) {
+		t.Fatal("hd_2 should verify while active")
+	}
+	if _, err := o.RevokeHeadset("hd_2"); err != nil {
+		t.Fatal(err)
+	}
+	if o.VerifyDeviceCredential("hd_2", fp2) {
+		t.Fatal("revoked hd_2 must fail credential check immediately")
+	}
+}
