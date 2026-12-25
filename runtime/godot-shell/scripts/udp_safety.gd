@@ -15,6 +15,9 @@ var _anchor_mode: String = "local_stage"
 var _tracking_map_id: String = ""
 var _stream_epoch: int = 1
 var _seq: int = 0
+var _last_rx_seq: int = -1
+var _last_rx_msec: int = 0
+var _downlink_timed_out: bool = false
 var _enabled: bool = false
 var _send_accum: float = 0.0
 var _last_logged_risk: String = ""
@@ -22,7 +25,7 @@ var _last_logged_peers: int = -1
 
 var rig: Node = null
 
-func configure(udp_host: String, udp_port: int, key_hex: String, device_id: String, anchor_mode: String, tracking_map_id: String, p_rig: Node) -> void:
+func configure(udp_host: String, udp_port: int, key_hex: String, device_id: String, anchor_mode: String, tracking_map_id: String, p_rig: Node, stream_epoch: int = 1) -> void:
 	_device_id = device_id
 	_anchor_mode = anchor_mode
 	_tracking_map_id = tracking_map_id if anchor_mode == "shared_venue_origin" else ""
@@ -34,10 +37,11 @@ func configure(udp_host: String, udp_port: int, key_hex: String, device_id: Stri
 	if _key.size() != 32:
 		_enabled = false
 		return
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	_stream_epoch = maxi(1, int(rng.randi() & 0x7FFFFFFF))
+	_stream_epoch = maxi(1, stream_epoch)
 	_seq = 0
+	_last_rx_seq = -1
+	_last_rx_msec = 0
+	_downlink_timed_out = false
 	var err := _udp.set_dest_address(udp_host, udp_port)
 	if err != OK:
 		push_error("[udp_safety] set_dest_address failed: %d" % err)
@@ -50,6 +54,11 @@ func _process(delta: float) -> void:
 	if not _enabled:
 		return
 	_drain_incoming()
+	if _anchor_mode == "shared_venue_origin" and _last_rx_msec > 0 and not _downlink_timed_out:
+		if Time.get_ticks_msec() - _last_rx_msec > 2000:
+			_downlink_timed_out = true
+			print("[udp_safety] downlink timeout -> warning")
+			proximity_updated.emit("warning", [])
 	_send_accum += delta
 	if _send_accum >= SEND_INTERVAL_SEC:
 		_send_accum = 0.0
@@ -132,7 +141,7 @@ func _drain_incoming() -> void:
 		spb.data_array = payload
 		if spb.get_u32() != PROXIMITY_MAGIC:
 			continue
-		var _seq_in := spb.get_u32()
+		var seq_in: int = int(spb.get_u32())
 		var _ts_in := spb.get_u64()
 		var risk_code := spb.get_u8()
 		var risk := "none"
@@ -144,12 +153,18 @@ func _drain_incoming() -> void:
 		var dev_len := spb.get_u8()
 		if spb.get_available_bytes() < dev_len:
 			continue
-		var _dev_id: String = spb.get_data(dev_len)[1].get_string_from_utf8()
+		var dev_id: String = spb.get_data(dev_len)[1].get_string_from_utf8()
+		if dev_id != _device_id:
+			continue
 
 		var map_len := spb.get_u8()
 		if spb.get_available_bytes() < map_len:
 			continue
-		var _map_id: String = spb.get_data(map_len)[1].get_string_from_utf8()
+		var map_id: String = spb.get_data(map_len)[1].get_string_from_utf8()
+		if _tracking_map_id != "" and map_id != _tracking_map_id:
+			continue
+		if seq_in <= _last_rx_seq:
+			continue
 
 		if spb.get_available_bytes() < 1:
 			continue
@@ -182,6 +197,9 @@ func _drain_incoming() -> void:
 				"peerTrackingState": st,
 			})
 		if valid:
+			_last_rx_seq = seq_in
+			_last_rx_msec = Time.get_ticks_msec()
+			_downlink_timed_out = false
 			if risk != _last_logged_risk or peers.size() != _last_logged_peers:
 				_last_logged_risk = risk
 				_last_logged_peers = peers.size()

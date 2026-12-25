@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -561,16 +562,20 @@ func (l *Ledger) ListHeadsets() ([]core.HeadsetRegistration, error) {
 	return out, rows.Err()
 }
 
-func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
+func isUniqueConstraintErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) (core.SafetyLatch, error) {
 	if lat.UpdatedAt == "" {
 		lat.UpdatedAt = nowRFC3339()
 	}
 	if err := core.ValidateSafetyLatch(lat); err != nil {
-		return err
+		return core.SafetyLatch{}, err
 	}
 	tx, err := l.db.Begin()
 	if err != nil {
-		return err
+		return core.SafetyLatch{}, err
 	}
 	activeInt := 0
 	if lat.Active {
@@ -587,7 +592,7 @@ func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
 			updated_at = excluded.updated_at
 	`, lat.LatchID, lat.Scope, nullString(lat.TargetID), activeInt, lat.Reason, lat.UpdatedAt); err != nil {
 		_ = tx.Rollback()
-		return err
+		return core.SafetyLatch{}, err
 	}
 
 	var affected []string
@@ -596,14 +601,14 @@ func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
 		rows, err := tx.Query(`SELECT device_id FROM headset_registrations`)
 		if err != nil {
 			_ = tx.Rollback()
-			return err
+			return core.SafetyLatch{}, err
 		}
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
 				_ = rows.Close()
 				_ = tx.Rollback()
-				return err
+				return core.SafetyLatch{}, err
 			}
 			affected = append(affected, id)
 		}
@@ -615,7 +620,7 @@ func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
 		`, lat.TargetID)
 		if err != nil {
 			_ = tx.Rollback()
-			return err
+			return core.SafetyLatch{}, err
 		}
 		seen := map[string]struct{}{}
 		for rows.Next() {
@@ -623,7 +628,7 @@ func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
 			if err := rows.Scan(&sj); err != nil {
 				_ = rows.Close()
 				_ = tx.Rollback()
-				return err
+				return core.SafetyLatch{}, err
 			}
 			var seats []core.SeatAssignment
 			if err := json.Unmarshal([]byte(sj), &seats); err == nil {
@@ -642,10 +647,13 @@ func (l *Ledger) UpsertSafetyLatch(lat core.SafetyLatch) error {
 	for _, id := range affected {
 		if _, err := nextGenerationTx(tx, id); err != nil {
 			_ = tx.Rollback()
-			return err
+			return core.SafetyLatch{}, err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return core.SafetyLatch{}, err
+	}
+	return lat, nil
 }
 
 func (l *Ledger) ListSafetyLatches() ([]core.SafetyLatch, error) {
@@ -853,9 +861,9 @@ func (l *Ledger) ReserveAndCreateSession(req SessionCreateRequest) (core.ShowSes
 		return core.ShowSession{}, fmt.Errorf("%w: grant seatCount sum %d < len(seats) %d", ErrConflict, totalSeats, len(req.Seats))
 	}
 
-	// Ensure no seated device is already bound to another active session.
+	// Ensure no seated device is already bound to another active session and zone cap holds across sessions.
 	activeRows, err := tx.Query(`
-		SELECT session_id, seats_json FROM show_sessions
+		SELECT session_id, zone_id, seats_json FROM show_sessions
 		WHERE status IN ('staging','ready_barrier','running','paused','ending')
 	`)
 	if err != nil {
@@ -863,9 +871,10 @@ func (l *Ledger) ReserveAndCreateSession(req SessionCreateRequest) (core.ShowSes
 		return core.ShowSession{}, err
 	}
 	busy := map[string]string{}
+	zoneOccupied := 0
 	for activeRows.Next() {
-		var sid, sj string
-		if err := activeRows.Scan(&sid, &sj); err != nil {
+		var sid, zid, sj string
+		if err := activeRows.Scan(&sid, &zid, &sj); err != nil {
 			_ = activeRows.Close()
 			_ = tx.Rollback()
 			return core.ShowSession{}, err
@@ -875,6 +884,9 @@ func (l *Ledger) ReserveAndCreateSession(req SessionCreateRequest) (core.ShowSes
 			for _, seat := range seats {
 				busy[seat.DeviceID] = sid
 			}
+			if zid == req.ZoneID {
+				zoneOccupied += len(seats)
+			}
 		}
 	}
 	_ = activeRows.Close()
@@ -883,6 +895,16 @@ func (l *Ledger) ReserveAndCreateSession(req SessionCreateRequest) (core.ShowSes
 			_ = tx.Rollback()
 			return core.ShowSession{}, fmt.Errorf("%w: device %s busy in session %s", ErrConflict, seat.DeviceID, sid)
 		}
+	}
+	var maxHeadsets int
+	if err := tx.QueryRow(`SELECT max_concurrent_headsets FROM space_zones WHERE zone_id = ?`, req.ZoneID).Scan(&maxHeadsets); err == nil {
+		if zoneOccupied+len(req.Seats) > maxHeadsets {
+			_ = tx.Rollback()
+			return core.ShowSession{}, fmt.Errorf("%w: zone %s capacity %d exceeded (%d+%d)", ErrConflict, req.ZoneID, maxHeadsets, zoneOccupied, len(req.Seats))
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
+		return core.ShowSession{}, err
 	}
 
 	for _, gid := range req.GrantIDs {
@@ -1008,8 +1030,26 @@ func (l *Ledger) ListSessions() ([]core.ShowSession, error) {
 	return out, rows.Err()
 }
 
-func (l *Ledger) MarkSessionReadyBarrier(sessionID string) (core.ShowSession, error) {
-	return l.transitionSimple(sessionID, []string{"staging"}, "ready_barrier", false)
+func (l *Ledger) ListActiveSessions() ([]core.ShowSession, error) {
+	rows, err := l.db.Query(`
+		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, locale, swap_history_json, started_at, created_at, updated_at
+		FROM show_sessions
+		WHERE status IN ('staging','ready_barrier','running','paused','ending')
+		ORDER BY created_at DESC, session_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []core.ShowSession{}
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 func (l *Ledger) StartSession(sessionID string) (core.ShowSession, error) {
@@ -1179,6 +1219,40 @@ func (l *Ledger) HotSwapSeat(sessionID string, seatIndex int, fromDeviceID, toDe
 		_ = tx.Rollback()
 		return core.ShowSession{}, fmt.Errorf("%w: seat %d not found", ErrNotFound, seatIndex)
 	}
+	otherRows, err := tx.Query(`
+		SELECT session_id, seats_json FROM show_sessions
+		WHERE status IN ('staging','ready_barrier','running','paused','ending') AND session_id != ?
+	`, sessionID)
+	if err != nil {
+		_ = tx.Rollback()
+		return core.ShowSession{}, err
+	}
+	busyOther := ""
+	for otherRows.Next() {
+		var otherID, sj string
+		if err := otherRows.Scan(&otherID, &sj); err != nil {
+			_ = otherRows.Close()
+			_ = tx.Rollback()
+			return core.ShowSession{}, err
+		}
+		var otherSeats []core.SeatAssignment
+		if err := json.Unmarshal([]byte(sj), &otherSeats); err == nil {
+			for _, osSeat := range otherSeats {
+				if osSeat.DeviceID == toDeviceID {
+					busyOther = otherID
+					break
+				}
+			}
+		}
+		if busyOther != "" {
+			break
+		}
+	}
+	_ = otherRows.Close()
+	if busyOther != "" {
+		_ = tx.Rollback()
+		return core.ShowSession{}, fmt.Errorf("%w: replacement device %s busy in session %s", ErrConflict, toDeviceID, busyOther)
+	}
 	ts := nowRFC3339()
 	s.Seats[targetIdx].DeviceID = toDeviceID
 	s.SwapHistory = append(s.SwapHistory, core.SeatSwapEvent{
@@ -1207,14 +1281,64 @@ func (l *Ledger) HotSwapSeat(sessionID string, seatIndex int, fromDeviceID, toDe
 	return s, nil
 }
 
+func buildClosureRecord(s core.ShowSession, recordID, outcome, faultSummary string, settled *core.MoneyAmount, endedAt string) core.ClosureRecord {
+	partSet := map[string]struct{}{}
+	for _, seat := range s.Seats {
+		partSet[seat.DeviceID] = struct{}{}
+	}
+	swaps := make([]core.SeatSwapAudit, len(s.SwapHistory))
+	for i, sw := range s.SwapHistory {
+		partSet[sw.FromDeviceID] = struct{}{}
+		partSet[sw.ToDeviceID] = struct{}{}
+		swaps[i] = core.SeatSwapAudit{
+			SeatIndex:    sw.SeatIndex,
+			FromDeviceID: sw.FromDeviceID,
+			ToDeviceID:   sw.ToDeviceID,
+			SwappedAt:    sw.SwappedAt,
+			Reason:       sw.Reason,
+		}
+	}
+	participants := make([]string, 0, len(partSet))
+	for id := range partSet {
+		participants = append(participants, id)
+	}
+	sort.Strings(participants)
+
+	return core.ClosureRecord{
+		RecordID:               recordID,
+		SessionID:              s.SessionID,
+		GrantIDs:               append([]string(nil), s.GrantIDs...),
+		ZoneID:                 s.ZoneID,
+		ExperienceID:           s.ExperienceID,
+		ReleaseID:              s.ReleaseID,
+		ManifestHash:           s.ManifestHash,
+		ParticipatingDeviceIDs: participants,
+		SeatSwaps:              swaps,
+		Outcome:                outcome,
+		StartedAt:              s.StartedAt,
+		EndedAt:                endedAt,
+		SettledAmount:          settled,
+		FaultSummary:           faultSummary,
+	}
+}
+
 // CloseSession transitions a post-launch session via ending -> closed and appends an immutable ClosureRecord.
-// If writing the ClosureRecord fails, the session stays in ending and the ledger write circuit breaker trips.
+// Input validation happens before MarkSessionEnding so bad arguments never interrupt a running session.
+// Storage write errors keep the session in ending and trip the ledger write circuit breaker; UNIQUE conflicts return ErrConflict.
 func (l *Ledger) CloseSession(sessionID, recordID, outcome, faultSummary string, settled *core.MoneyAmount) (core.ClosureRecord, error) {
-	// Ensure session is durably in ending before attempting closure insert.
 	cur, err := l.GetSession(sessionID)
 	if err != nil {
 		return core.ClosureRecord{}, err
 	}
+	if cur.Status != "running" && cur.Status != "paused" && cur.Status != "ending" {
+		return core.ClosureRecord{}, fmt.Errorf("%w: cannot close session in status %s", ErrConflict, cur.Status)
+	}
+	preRec := buildClosureRecord(cur, recordID, outcome, faultSummary, settled, nowRFC3339())
+	if err := core.ValidateClosureRecord(preRec); err != nil {
+		return core.ClosureRecord{}, err
+	}
+
+	// Ensure session is durably in ending before attempting closure insert.
 	if cur.Status != "ending" {
 		if _, err := l.MarkSessionEnding(sessionID); err != nil {
 			if !errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) {
@@ -1240,45 +1364,8 @@ func (l *Ledger) CloseSession(sessionID, recordID, outcome, faultSummary string,
 		return core.ClosureRecord{}, fmt.Errorf("%w: expected ending status, got %s", ErrConflict, s.Status)
 	}
 
-	partSet := map[string]struct{}{}
-	for _, seat := range s.Seats {
-		partSet[seat.DeviceID] = struct{}{}
-	}
-	swaps := make([]core.SeatSwapAudit, len(s.SwapHistory))
-	for i, sw := range s.SwapHistory {
-		partSet[sw.FromDeviceID] = struct{}{}
-		partSet[sw.ToDeviceID] = struct{}{}
-		swaps[i] = core.SeatSwapAudit{
-			SeatIndex:    sw.SeatIndex,
-			FromDeviceID: sw.FromDeviceID,
-			ToDeviceID:   sw.ToDeviceID,
-			SwappedAt:    sw.SwappedAt,
-			Reason:       sw.Reason,
-		}
-	}
-	participants := make([]string, 0, len(partSet))
-	for id := range partSet {
-		participants = append(participants, id)
-	}
-	sort.Strings(participants)
-
 	endedAt := nowRFC3339()
-	rec := core.ClosureRecord{
-		RecordID:               recordID,
-		SessionID:              s.SessionID,
-		GrantIDs:               append([]string(nil), s.GrantIDs...),
-		ZoneID:                 s.ZoneID,
-		ExperienceID:           s.ExperienceID,
-		ReleaseID:              s.ReleaseID,
-		ManifestHash:           s.ManifestHash,
-		ParticipatingDeviceIDs: participants,
-		SeatSwaps:              swaps,
-		Outcome:                outcome,
-		StartedAt:              s.StartedAt,
-		EndedAt:                endedAt,
-		SettledAmount:          settled,
-		FaultSummary:           faultSummary,
-	}
+	rec := buildClosureRecord(s, recordID, outcome, faultSummary, settled, endedAt)
 	if err := core.ValidateClosureRecord(rec); err != nil {
 		_ = tx.Rollback()
 		return core.ClosureRecord{}, err
@@ -1294,6 +1381,9 @@ func (l *Ledger) CloseSession(sessionID, recordID, outcome, faultSummary string,
 		VALUES (?, ?, ?, ?)
 	`, rec.RecordID, rec.SessionID, string(recRaw), rec.EndedAt); err != nil {
 		_ = tx.Rollback()
+		if isUniqueConstraintErr(err) {
+			return core.ClosureRecord{}, fmt.Errorf("%w: closure record conflict: %v", ErrConflict, err)
+		}
 		l.tripCircuit(fmt.Sprintf("closure insert failed: %v", err))
 		return core.ClosureRecord{}, fmt.Errorf("%w: %v", ErrLedgerCircuitOpen, err)
 	}
@@ -1314,6 +1404,12 @@ func (l *Ledger) CloseSession(sessionID, recordID, outcome, faultSummary string,
 	if err := tx.Commit(); err != nil {
 		l.tripCircuit(fmt.Sprintf("closure commit failed: %v", err))
 		return core.ClosureRecord{}, fmt.Errorf("%w: %v", ErrLedgerCircuitOpen, err)
+	}
+	if open, _ := l.CircuitStatus(); open {
+		var endingCount int
+		if err := l.db.QueryRow(`SELECT COUNT(*) FROM show_sessions WHERE status = 'ending'`).Scan(&endingCount); err == nil && endingCount == 0 {
+			l.ClearCircuit()
+		}
 	}
 	return rec, nil
 }

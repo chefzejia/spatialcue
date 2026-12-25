@@ -107,6 +107,10 @@ class GodotSupervisor:
         with self.lock:
             return any(needle in ln for ln in self.logs)
 
+    def count_log(self, needle: str) -> int:
+        with self.lock:
+            return sum(1 for ln in self.logs if needle in ln)
+
     def tail(self, n: int = 35) -> str:
         with self.lock:
             return f"[{self.name}]\n" + "\n".join(self.logs[-n:])
@@ -265,7 +269,8 @@ def main() -> int:
             )
             print("[e2e] 2-player ses_alpha completed with locale override (zh-CN/en), cooperative Tier 1 CAS/KV sync & closure #1")
 
-            # --- 2-player Session Beta (verifies clean exit-42 recycle on BOTH headsets + zh-CN session locale) ---
+            # --- 2-player Session Beta (verifies clean exit-42 recycle on BOTH headsets + zh-CN session locale + monotonic streamEpoch UDP survival) ---
+            pre_beta_prox = [s.count_log("[udp_safety] proximity risk=critical peers=1") for s in sups]
             st, _ = http_json(f"{base_url}/api/v1/grants", "POST", {
                 "grantId": "gr_beta", "issuer": "e2e", "experienceId": beta["experienceId"], "seatCount": 2,
             }, op_hdr)
@@ -279,8 +284,21 @@ def main() -> int:
             assert st == 201, f"launch beta failed: {st} {body}"
 
             wait_until("ses_beta closed", 30, lambda: session_status("ses_beta") == "closed")
-            for s in sups:
+            for idx, s in enumerate(sups):
                 assert s.recycle_count >= 1, f"{s.name} did not recycle exit 42:\n{s.tail()}"
+                assert s.has_log("epoch=2"), f"{s.name} did not persist incremented streamEpoch=2:\n{s.tail()}"
+                wait_until(
+                    f"{s.name} post-recycle critical proximity UDP frame",
+                    15,
+                    lambda s=s, prev=pre_beta_prox[idx]: s.count_log("[udp_safety] proximity risk=critical peers=1") > prev,
+                )
+            def both_fresh_live_poses():
+                ov = overview()
+                if not ov:
+                    return False
+                fresh_ids = {p["deviceId"] for p in (ov.get("livePoses") or []) if not p.get("stale")}
+                return {"hd_godot_1", "hd_godot_2"}.issubset(fresh_ids)
+            wait_until("both headsets fresh UDP poses post-recycle", 10, both_fresh_live_poses)
             assert sups[0].has_log("[cartridge:beta] staged glb") and sups[0].has_log("locale=zh-CN") and sups[1].has_log("locale=zh-CN"), (
                 f"beta zh-CN session locale missing:\n{sups[0].tail()}\n{sups[1].tail()}"
             )
@@ -290,7 +308,7 @@ def main() -> int:
             assert sups[0].has_log("set_kv door=open") or sups[1].has_log("set_kv door=open"), (
                 f"beta door=open missing:\n{sups[0].tail()}\n{sups[1].tail()}"
             )
-            print("[e2e] 2-player ses_beta completed after exit-42 clean recycle on both headsets & closure #2")
+            print("[e2e] 2-player ses_beta completed after exit-42 clean recycle on both headsets (streamEpoch=2 + live UDP verified) & closure #2")
 
             ov = overview()
             assert len(ov["closures"]) == 2

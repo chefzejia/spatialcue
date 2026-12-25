@@ -155,14 +155,14 @@ func (s *Server) requireDevice(next func(http.ResponseWriter, *http.Request, str
 	}
 }
 
-func (s *Server) requireOperatorOrDevice(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) requireOperatorOrDevice(next func(http.ResponseWriter, *http.Request, bool, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.isOperator(r) {
-			next(w, r)
+			next(w, r, true, "")
 			return
 		}
-		if _, ok := s.deviceFromRequest(r); ok {
-			next(w, r)
+		if id, ok := s.deviceFromRequest(r); ok {
+			next(w, r, false, id)
 			return
 		}
 		writeErr(w, http.StatusUnauthorized, "authentication required")
@@ -183,6 +183,8 @@ func writeMappedErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, orchestrator.ErrUnauthorized):
 		writeErr(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, orchestrator.ErrForbidden):
+		writeErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ledger.ErrNotFound), errors.Is(err, rtplane.ErrRoomNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ledger.ErrLedgerCircuitOpen):
@@ -259,9 +261,40 @@ func (s *Server) handleUpsertZone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, z)
 }
 
+func (s *Server) verifyCartridgeCAS(c core.ExperienceCartridge) error {
+	var total int64
+	for _, a := range c.Assets {
+		blobHex := strings.TrimPrefix(a.SHA256, "sha256:")
+		if !hex64RE.MatchString(blobHex) {
+			return fmt.Errorf("invalid asset sha256 %q", a.SHA256)
+		}
+		p := filepath.Join(s.cfg.CASDir, "blobs", "sha256", blobHex)
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() {
+			return fmt.Errorf("missing CAS blob %s (%s)", a.Path, a.SHA256)
+		}
+		if fi.Size() != a.Bytes {
+			return fmt.Errorf("CAS blob size mismatch for %s: declared %d != actual %d", a.Path, a.Bytes, fi.Size())
+		}
+		total += fi.Size()
+		if total > s.cfg.MaxPackageBytes {
+			return fmt.Errorf("%w: package size %d exceeds maxPackageBytes policy %d", orchestrator.ErrPrecondition, total, s.cfg.MaxPackageBytes)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleRegisterCartridge(w http.ResponseWriter, r *http.Request) {
 	var c core.ExperienceCartridge
 	if !decodeJSON(w, r, &c) {
+		return
+	}
+	if err := core.ValidateCartridge(c, s.cfg.MaxPackageBytes); err != nil {
+		writeMappedErr(w, err)
+		return
+	}
+	if err := s.verifyCartridgeCAS(c); err != nil {
+		writeMappedErr(w, err)
 		return
 	}
 	if err := s.cfg.Ledger.RegisterCartridge(c, s.cfg.MaxPackageBytes); err != nil {
@@ -271,7 +304,7 @@ func (s *Server) handleRegisterCartridge(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusCreated, c)
 }
 
-func (s *Server) handleGetCartridge(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetCartridge(w http.ResponseWriter, r *http.Request, _ bool, _ string) {
 	raw := strings.TrimSpace(r.PathValue("hash"))
 	if hex64RE.MatchString(raw) {
 		raw = "sha256:" + raw
@@ -347,6 +380,16 @@ func (s *Server) handleLaunchSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeJSON(w, r, &body) {
 		return
+	}
+	if cart, err := s.cfg.Ledger.GetCartridge(body.ManifestHash); err == nil {
+		var total int64
+		for _, a := range cart.Assets {
+			total += a.Bytes
+		}
+		if total > s.cfg.MaxPackageBytes {
+			writeMappedErr(w, fmt.Errorf("%w: package size %d exceeds maxPackageBytes policy %d", orchestrator.ErrPrecondition, total, s.cfg.MaxPackageBytes))
+			return
+		}
 	}
 	ses, err := s.cfg.Orchestrator.LaunchSession(ledger.SessionCreateRequest{
 		SessionID:    body.SessionID,
@@ -448,15 +491,23 @@ func (s *Server) handleUpsertLatch(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &lat) {
 		return
 	}
-	if err := s.cfg.Ledger.UpsertSafetyLatch(lat); err != nil {
+	saved, err := s.cfg.Ledger.UpsertSafetyLatch(lat)
+	if err != nil {
 		writeMappedErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, lat)
+	writeJSON(w, http.StatusOK, saved)
 }
 
-func (s *Server) handleRoomSnapshot(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.cfg.Rooms.Snapshot(r.PathValue("id"))
+func (s *Server) handleRoomSnapshot(w http.ResponseWriter, r *http.Request, isOperator bool, deviceID string) {
+	sid := r.PathValue("id")
+	if !isOperator {
+		if _, err := s.cfg.Orchestrator.AuthorizeSessionRoom(sid, deviceID, false); err != nil {
+			writeMappedErr(w, err)
+			return
+		}
+	}
+	snap, err := s.cfg.Rooms.Snapshot(sid)
 	if err != nil {
 		writeMappedErr(w, err)
 		return
@@ -464,7 +515,7 @@ func (s *Server) handleRoomSnapshot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
-func (s *Server) handleRoomCAS(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRoomCAS(w http.ResponseWriter, r *http.Request, isOperator bool, deviceID string) {
 	var body struct {
 		EntityID        string `json:"entityId"`
 		ExpectedVersion uint64 `json:"expectedVersion"`
@@ -473,7 +524,20 @@ func (s *Server) handleRoomCAS(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	ver, owner, ok, err := s.cfg.Rooms.ClaimEntity(r.PathValue("id"), body.EntityID, body.ExpectedVersion, body.SeatIndex)
+	sid := r.PathValue("id")
+	seatIdx := body.SeatIndex
+	if !isOperator {
+		var err error
+		seatIdx, err = s.cfg.Orchestrator.AuthorizeSessionRoom(sid, deviceID, true)
+		if err != nil {
+			writeMappedErr(w, err)
+			return
+		}
+	} else if seatIdx < 0 {
+		writeErr(w, http.StatusBadRequest, "seatIndex must be >= 0")
+		return
+	}
+	ver, owner, ok, err := s.cfg.Rooms.ClaimEntity(sid, body.EntityID, body.ExpectedVersion, seatIdx)
 	if err != nil {
 		writeMappedErr(w, err)
 		return
@@ -481,7 +545,14 @@ func (s *Server) handleRoomCAS(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"version": ver, "ownerSeat": owner, "ok": ok})
 }
 
-func (s *Server) handleRoomKV(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRoomKV(w http.ResponseWriter, r *http.Request, isOperator bool, deviceID string) {
+	sid := r.PathValue("id")
+	if !isOperator {
+		if _, err := s.cfg.Orchestrator.AuthorizeSessionRoom(sid, deviceID, true); err != nil {
+			writeMappedErr(w, err)
+			return
+		}
+	}
 	var body struct {
 		Key   string `json:"key"`
 		Value string `json:"value"`
@@ -489,7 +560,7 @@ func (s *Server) handleRoomKV(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	ver, err := s.cfg.Rooms.SetKV(r.PathValue("id"), body.Key, []byte(body.Value))
+	ver, err := s.cfg.Rooms.SetKV(sid, body.Key, []byte(body.Value))
 	if err != nil {
 		writeMappedErr(w, err)
 		return
@@ -551,7 +622,7 @@ func (s *Server) handleDeviceRenewal(w http.ResponseWriter, _ *http.Request, dev
 	writeJSON(w, http.StatusOK, ren)
 }
 
-func (s *Server) handleCASBlob(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCASBlob(w http.ResponseWriter, r *http.Request, _ bool, _ string) {
 	h := strings.TrimSpace(r.PathValue("hex"))
 	if !hex64RE.MatchString(h) {
 		writeErr(w, http.StatusBadRequest, "invalid sha256 hex digest")

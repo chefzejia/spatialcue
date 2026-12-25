@@ -6,6 +6,7 @@ var edge_url: String = ""
 var device_id: String = ""
 var fingerprint: String = ""
 var cache_dir: String = ""
+var max_package_bytes: int = 536870912
 var cached_hashes: Array[String] = []
 var completed_lru: Array[String] = []
 
@@ -28,6 +29,7 @@ func _device_headers(has_json: bool = false) -> PackedStringArray:
 
 func http_call(method: int, url: String, body: String = "") -> Dictionary:
 	var req := HTTPRequest.new()
+	req.timeout = 15.0
 	add_child(req)
 	var err := req.request(url, _device_headers(body != ""), method, body)
 	if err != OK:
@@ -36,6 +38,57 @@ func http_call(method: int, url: String, body: String = "") -> Dictionary:
 	var sig: Array = await req.request_completed
 	req.queue_free()
 	return {"result": sig[0], "code": sig[1], "headers": sig[2], "body": sig[3]}
+
+func download_blob_to_file(url: String, dst_tmp: String) -> Dictionary:
+	var req := HTTPRequest.new()
+	req.timeout = 60.0
+	req.download_file = dst_tmp
+	add_child(req)
+	var err := req.request(url, _device_headers(false), HTTPClient.METHOD_GET, "")
+	if err != OK:
+		req.queue_free()
+		return {"result": HTTPRequest.RESULT_CANT_CONNECT, "code": 0}
+	var sig: Array = await req.request_completed
+	req.queue_free()
+	return {"result": sig[0], "code": sig[1]}
+
+func _stream_epoch_path() -> String:
+	return cache_dir.path_join("stream_epoch.txt")
+
+func next_stream_epoch() -> int:
+	var cur: int = 0
+	var p: String = _stream_epoch_path()
+	if FileAccess.file_exists(p):
+		cur = int(FileAccess.get_file_as_string(p).strip_edges())
+	var next_val: int = 1 if (cur <= 0 or cur >= 0x7FFFFFFE) else (cur + 1)
+	var tmp: String = p + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f != null:
+		f.store_string(str(next_val))
+		f.close()
+		DirAccess.rename_absolute(tmp, p)
+	return next_val
+
+func is_hex64(s: String) -> bool:
+	if s.length() != 64:
+		return false
+	for i in range(64):
+		var c: int = s.unicode_at(i)
+		var is_digit: bool = c >= 48 and c <= 57
+		var is_lower_hex: bool = c >= 97 and c <= 102
+		if not is_digit and not is_lower_hex:
+			return false
+	return true
+
+func is_safe_id(s: String) -> bool:
+	if s == "" or s == "." or s == "..":
+		return false
+	for i in range(s.length()):
+		var c: int = s.unicode_at(i)
+		var ok: bool = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 95 or c == 46
+		if not ok:
+			return false
+	return true
 
 func _lru_path() -> String:
 	return cache_dir.path_join("completed_sessions.json")
@@ -85,7 +138,18 @@ func sha256_file_hex(path: String) -> String:
 	f.close()
 	return hc.finish().hex_encode()
 
+func _file_size(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return -1
+	var sz: int = int(f.get_length())
+	f.close()
+	return sz
+
 func download_and_verify_cartridge(manifest_hash: String) -> Dictionary:
+	if not manifest_hash.begins_with("sha256:") or not is_hex64(manifest_hash.substr(7)):
+		push_error("[cas_store] invalid manifestHash format: " + manifest_hash)
+		return {}
 	var mres: Dictionary = await http_call(HTTPClient.METHOD_GET, edge_url + "/api/v1/cartridges/" + manifest_hash)
 	if mres["code"] != 200:
 		push_error("[cas_store] manifest fetch failed code=%d hash=%s" % [mres["code"], manifest_hash])
@@ -94,31 +158,47 @@ func download_and_verify_cartridge(manifest_hash: String) -> Dictionary:
 	if not (manifest is Dictionary) or str(manifest.get("manifestHash", "")) != manifest_hash:
 		push_error("[cas_store] manifestHash mismatch on fetch")
 		return {}
-	var entry_rel := str(manifest.get("entrypoint", ""))
-	var entry_local := ""
+	var exp_id: String = str(manifest.get("experienceId", ""))
+	var rel_id: String = str(manifest.get("releaseId", ""))
+	if not is_safe_id(exp_id) or not is_safe_id(rel_id):
+		push_error("[cas_store] unsafe experienceId or releaseId")
+		return {}
+	var entry_rel: String = str(manifest.get("entrypoint", ""))
+	var entry_local: String = ""
 	var assets: Array = manifest.get("assets", [])
+	var total_bytes: int = 0
 	for asset in assets:
 		var sha: String = str(asset.get("sha256", ""))
-		if not sha.begins_with("sha256:"):
+		if not sha.begins_with("sha256:") or not is_hex64(sha.substr(7)):
+			push_error("[cas_store] invalid asset sha256: " + sha)
 			return {}
-		var blob_hex := sha.substr(7)
-		var local_path := cache_dir.path_join("blobs").path_join(blob_hex)
-		var ok := FileAccess.file_exists(local_path) and sha256_file_hex(local_path) == blob_hex
+		var abytes: int = int(asset.get("bytes", -1))
+		if abytes < 0:
+			push_error("[cas_store] invalid asset bytes")
+			return {}
+		total_bytes += abytes
+		if total_bytes > max_package_bytes:
+			push_error("[cas_store] package exceeds max_package_bytes=%d" % max_package_bytes)
+			return {}
+	for asset in assets:
+		var sha: String = str(asset.get("sha256", ""))
+		var blob_hex: String = sha.substr(7)
+		var expected_bytes: int = int(asset.get("bytes", 0))
+		var local_path: String = cache_dir.path_join("blobs").path_join(blob_hex)
+		var ok: bool = FileAccess.file_exists(local_path) and _file_size(local_path) == expected_bytes and sha256_file_hex(local_path) == blob_hex
 		if not ok:
-			var bres: Dictionary = await http_call(HTTPClient.METHOD_GET, edge_url + "/cas/sha256/" + blob_hex)
-			if bres["code"] != 200:
-				push_error("[cas_store] blob fetch failed code=%d hex=%s" % [bres["code"], blob_hex])
+			var tmp_path: String = local_path + ".tmp"
+			var bres: Dictionary = await download_blob_to_file(edge_url + "/cas/sha256/" + blob_hex, tmp_path)
+			if bres["code"] != 200 or bres["result"] != HTTPRequest.RESULT_SUCCESS:
+				if FileAccess.file_exists(tmp_path):
+					DirAccess.remove_absolute(tmp_path)
+				push_error("[cas_store] blob fetch failed code=%d result=%d hex=%s" % [bres["code"], bres["result"], blob_hex])
 				return {}
-			var tmp_path := local_path + ".tmp"
-			var f := FileAccess.open(tmp_path, FileAccess.WRITE)
-			if f == null:
-				return {}
-			f.store_buffer(bres["body"])
-			f.close()
-			var actual_hex := sha256_file_hex(tmp_path)
-			if actual_hex != blob_hex:
+			var actual_bytes: int = _file_size(tmp_path)
+			var actual_hex: String = sha256_file_hex(tmp_path)
+			if actual_bytes != expected_bytes or actual_hex != blob_hex:
 				DirAccess.remove_absolute(tmp_path)
-				push_error("[cas_store] blob sha256 mismatch expected=%s actual=%s" % [blob_hex, actual_hex])
+				push_error("[cas_store] blob integrity mismatch expected=(%d,%s) actual=(%d,%s)" % [expected_bytes, blob_hex, actual_bytes, actual_hex])
 				return {}
 			DirAccess.rename_absolute(tmp_path, local_path)
 		if str(asset.get("path", "")) == entry_rel:

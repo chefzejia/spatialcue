@@ -7,6 +7,7 @@ var active_instance: Node = null
 var active_manifest_hash: String = ""
 var _room_api = null
 var _running: bool = false
+var _started: bool = false
 var _snap_accum: float = 0.0
 var _snap_inflight: bool = false
 
@@ -50,13 +51,23 @@ func start(room_api) -> void:
 	_room_api = room_api
 	_running = true
 	_snap_accum = 0.0
-	if active_instance != null:
+	if not _started and active_instance != null:
+		_started = true
 		active_instance.set("room_api", room_api)
 		if active_instance.has_method("on_start"):
 			active_instance.on_start(room_api)
 
+func pause() -> void:
+	_running = false
+
+func resume(room_api) -> void:
+	_room_api = room_api
+	_running = true
+	if active_instance != null:
+		active_instance.set("room_api", room_api)
+
 func tick(dt: float) -> void:
-	if active_instance != null and active_instance.has_method("on_tick"):
+	if _running and active_instance != null and active_instance.has_method("on_tick"):
 		active_instance.on_tick(dt)
 	if _running and _room_api != null and not _snap_inflight:
 		_snap_accum += dt
@@ -78,6 +89,7 @@ func get_hud_status() -> String:
 
 func stop_and_clear() -> void:
 	_running = false
+	_started = false
 	_room_api = null
 	if active_instance != null and active_instance.has_method("on_stop"):
 		active_instance.on_stop()

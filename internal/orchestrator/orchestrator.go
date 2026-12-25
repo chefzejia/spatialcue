@@ -14,6 +14,7 @@ import (
 
 var (
 	ErrUnauthorized = errors.New("unauthorized device credential")
+	ErrForbidden    = errors.New("forbidden for device")
 	ErrPrecondition = errors.New("launch precondition failed")
 )
 
@@ -60,7 +61,6 @@ type Orchestrator struct {
 	creds     map[string]string
 	telemetry map[string]telemetryEntry
 	observed  map[string]core.DeviceObservedState
-	preload   map[string][]string
 	ready     map[string]map[string]string
 	completed map[string]map[string]struct{}
 }
@@ -82,7 +82,6 @@ func New(l *ledger.Ledger, s *rtplane.SafetyServer, r *rtplane.RoomManager, tele
 		creds:           map[string]string{},
 		telemetry:       map[string]telemetryEntry{},
 		observed:        map[string]core.DeviceObservedState{},
-		preload:         map[string][]string{},
 		ready:           map[string]map[string]string{},
 		completed:       map[string]map[string]struct{}{},
 	}
@@ -168,7 +167,6 @@ func (o *Orchestrator) RevokeHeadset(deviceID string) (core.HeadsetRegistration,
 	delete(o.creds, deviceID)
 	delete(o.telemetry, deviceID)
 	delete(o.observed, deviceID)
-	delete(o.preload, deviceID)
 	o.mu.Unlock()
 	if o.safety != nil {
 		o.safety.RevokeDeviceKey(deviceID)
@@ -202,19 +200,74 @@ func (o *Orchestrator) RecordTelemetry(t core.DeviceTelemetry) error {
 	return nil
 }
 
-func (o *Orchestrator) SetPreload(deviceID string, hashes []string) error {
-	for _, h := range hashes {
-		if !core.IsSHA256(h) {
-			return fmt.Errorf("invalid preload manifestHash %q", h)
+func (o *Orchestrator) AuthorizeSessionRoom(sessionID, deviceID string, write bool) (int, error) {
+	ses, err := o.ledger.GetSession(sessionID)
+	if err != nil {
+		return -1, err
+	}
+	seatIdx := -1
+	for _, seat := range ses.Seats {
+		if seat.DeviceID == deviceID {
+			seatIdx = seat.SeatIndex
+			break
 		}
 	}
-	if _, err := o.ledger.BumpDeviceGeneration(deviceID); err != nil {
+	if seatIdx < 0 {
+		return -1, fmt.Errorf("%w: device %s not seated in session %s", ErrForbidden, deviceID, sessionID)
+	}
+	if write && ses.Status != "running" {
+		return -1, fmt.Errorf("%w: session %s is %s (must be running for room writes)", ledger.ErrConflict, sessionID, ses.Status)
+	}
+	return seatIdx, nil
+}
+
+func (o *Orchestrator) checkDeviceReadyLocked(deviceID string, zone core.SpaceZone, cart core.ExperienceCartridge, now time.Time) error {
+	if _, active := o.creds[deviceID]; !active {
+		return fmt.Errorf("%w: device %s is not enrolled/active", ErrPrecondition, deviceID)
+	}
+	te, ok := o.telemetry[deviceID]
+	if !ok || now.Sub(te.receivedAt) > o.telemetryTTL {
+		return fmt.Errorf("%w: device %s telemetry missing or stale", ErrPrecondition, deviceID)
+	}
+	if te.data.TrackingHealth != "ready" {
+		return fmt.Errorf("%w: device %s trackingHealth=%s (must be ready)", ErrPrecondition, deviceID, te.data.TrackingHealth)
+	}
+	if !hasRuntime(te.data.InstalledRuntimes, cart.Runtime) {
+		return fmt.Errorf("%w: device %s missing runtime %s@%s", ErrPrecondition, deviceID, cart.Runtime.RuntimeKind, cart.Runtime.RuntimeVersion)
+	}
+	if zone.AnchorCapability == "shared_venue_origin" && te.data.TrackingMapID != zone.TrackingMapID {
+		return fmt.Errorf("%w: device %s trackingMapId=%q != zone %q", ErrPrecondition, deviceID, te.data.TrackingMapID, zone.TrackingMapID)
+	}
+	return nil
+}
+
+func (o *Orchestrator) checkSessionReady(ses core.ShowSession) error {
+	if open, reason := o.ledger.CircuitStatus(); open {
+		return fmt.Errorf("%w: %s", ledger.ErrLedgerCircuitOpen, reason)
+	}
+	cart, err := o.ledger.GetCartridge(ses.ManifestHash)
+	if err != nil {
+		return fmt.Errorf("%w: cartridge %s: %v", ErrPrecondition, ses.ManifestHash, err)
+	}
+	zone, err := o.ledger.GetZone(ses.ZoneID)
+	if err != nil {
+		return fmt.Errorf("%w: zone %s: %v", ErrPrecondition, ses.ZoneID, err)
+	}
+	latches, err := o.ledger.ListSafetyLatches()
+	if err != nil {
 		return err
 	}
-	cp := append([]string(nil), hashes...)
-	o.mu.Lock()
-	o.preload[deviceID] = cp
-	o.mu.Unlock()
+	if latchBlocks(latches, zone.ZoneID, ses.Seats) {
+		return fmt.Errorf("%w: active safety latch blocks session %s", ErrPrecondition, ses.SessionID)
+	}
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	now := o.now()
+	for _, seat := range ses.Seats {
+		if err := o.checkDeviceReadyLocked(seat.DeviceID, zone, cart, now); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -225,6 +278,12 @@ func (o *Orchestrator) LaunchSession(req ledger.SessionCreateRequest) (core.Show
 	cart, err := o.ledger.GetCartridge(req.ManifestHash)
 	if err != nil {
 		return core.ShowSession{}, fmt.Errorf("%w: cartridge %s: %v", ErrPrecondition, req.ManifestHash, err)
+	}
+	if req.ExperienceID != "" && req.ExperienceID != cart.ExperienceID {
+		return core.ShowSession{}, fmt.Errorf("%w: experienceId %q != cartridge %q", ErrPrecondition, req.ExperienceID, cart.ExperienceID)
+	}
+	if req.ReleaseID != "" && req.ReleaseID != cart.ReleaseID {
+		return core.ShowSession{}, fmt.Errorf("%w: releaseId %q != cartridge %q", ErrPrecondition, req.ReleaseID, cart.ReleaseID)
 	}
 	zone, err := o.ledger.GetZone(req.ZoneID)
 	if err != nil {
@@ -253,26 +312,9 @@ func (o *Orchestrator) LaunchSession(req ledger.SessionCreateRequest) (core.Show
 	o.mu.RLock()
 	now := o.now()
 	for _, seat := range req.Seats {
-		if _, active := o.creds[seat.DeviceID]; !active {
+		if err := o.checkDeviceReadyLocked(seat.DeviceID, zone, cart, now); err != nil {
 			o.mu.RUnlock()
-			return core.ShowSession{}, fmt.Errorf("%w: device %s is not enrolled/active", ErrPrecondition, seat.DeviceID)
-		}
-		te, ok := o.telemetry[seat.DeviceID]
-		if !ok || now.Sub(te.receivedAt) > o.telemetryTTL {
-			o.mu.RUnlock()
-			return core.ShowSession{}, fmt.Errorf("%w: device %s telemetry missing or stale", ErrPrecondition, seat.DeviceID)
-		}
-		if te.data.TrackingHealth != "ready" {
-			o.mu.RUnlock()
-			return core.ShowSession{}, fmt.Errorf("%w: device %s trackingHealth=%s (must be ready)", ErrPrecondition, seat.DeviceID, te.data.TrackingHealth)
-		}
-		if !hasRuntime(te.data.InstalledRuntimes, cart.Runtime) {
-			o.mu.RUnlock()
-			return core.ShowSession{}, fmt.Errorf("%w: device %s missing runtime %s@%s", ErrPrecondition, seat.DeviceID, cart.Runtime.RuntimeKind, cart.Runtime.RuntimeVersion)
-		}
-		if zone.AnchorCapability == "shared_venue_origin" && te.data.TrackingMapID != zone.TrackingMapID {
-			o.mu.RUnlock()
-			return core.ShowSession{}, fmt.Errorf("%w: device %s trackingMapId=%q != zone %q", ErrPrecondition, seat.DeviceID, te.data.TrackingMapID, zone.TrackingMapID)
+			return core.ShowSession{}, err
 		}
 	}
 	o.mu.RUnlock()
@@ -330,79 +372,68 @@ func hasRuntime(installed []core.InstalledRuntime, target core.RuntimeTarget) bo
 }
 
 func (o *Orchestrator) findActiveSessionForDevice(deviceID string) (*core.ShowSession, *core.SeatAssignment, error) {
-	sessions, err := o.ledger.ListSessions()
+	sessions, err := o.ledger.ListActiveSessions()
 	if err != nil {
 		return nil, nil, err
 	}
 	for i := range sessions {
 		s := &sessions[i]
-		switch s.Status {
-		case "staging", "ready_barrier", "running", "paused", "ending":
-			for j := range s.Seats {
-				if s.Seats[j].DeviceID == deviceID {
-					return s, &s.Seats[j], nil
-				}
+		for j := range s.Seats {
+			if s.Seats[j].DeviceID == deviceID {
+				return s, &s.Seats[j], nil
 			}
 		}
 	}
 	return nil, nil, nil
 }
 
-func (o *Orchestrator) isLatchedForDevice(deviceID, zoneID string) (bool, error) {
-	latches, err := o.ledger.ListSafetyLatches()
-	if err != nil {
-		return false, err
-	}
+func latchActiveForDevice(latches []core.SafetyLatch, deviceID, zoneID string) bool {
 	for _, lat := range latches {
 		if !lat.Active {
 			continue
 		}
 		if lat.Scope == "venue" {
-			return true, nil
+			return true
 		}
 		if lat.Scope == "zone" && zoneID != "" && lat.TargetID == zoneID {
-			return true, nil
+			return true
 		}
 		if lat.Scope == "device" && lat.TargetID == deviceID {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
-func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState, error) {
-	gen, err := o.ledger.EnsureDeviceGeneration(deviceID)
-	if err != nil {
-		return core.DeviceDesiredState{}, err
-	}
-	ses, seat, err := o.findActiveSessionForDevice(deviceID)
-	if err != nil {
-		return core.DeviceDesiredState{}, err
+func (o *Orchestrator) materializeDesired(deviceID string, gen int64, activeSessions []core.ShowSession, latches []core.SafetyLatch, now string) core.DeviceDesiredState {
+	var ses *core.ShowSession
+	var seat *core.SeatAssignment
+	for i := range activeSessions {
+		s := &activeSessions[i]
+		for j := range s.Seats {
+			if s.Seats[j].DeviceID == deviceID {
+				ses = s
+				seat = &s.Seats[j]
+				break
+			}
+		}
+		if ses != nil {
+			break
+		}
 	}
 	zoneID := ""
 	if ses != nil {
 		zoneID = ses.ZoneID
 	}
-	latched, err := o.isLatchedForDevice(deviceID, zoneID)
-	if err != nil {
-		return core.DeviceDesiredState{}, err
-	}
-
-	o.mu.RLock()
-	preload := append([]string(nil), o.preload[deviceID]...)
-	now := o.now().UTC().Format(time.RFC3339)
-	o.mu.RUnlock()
-
-	if latched {
+	if latchActiveForDevice(latches, deviceID, zoneID) {
 		return core.DeviceDesiredState{
 			DeviceID:   deviceID,
 			HostEpoch:  o.ledger.HostEpoch(),
 			Generation: gen,
 			Mode:       "emergency_stop",
 			UpdatedAt:  now,
-		}, nil
+		}
 	}
-
 	if ses != nil && seat != nil {
 		lease := o.leaseDurationMs
 		seatIdx := seat.SeatIndex
@@ -413,22 +444,21 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 		switch ses.Status {
 		case "staging", "ready_barrier":
 			return core.DeviceDesiredState{
-				DeviceID:              deviceID,
-				HostEpoch:             o.ledger.HostEpoch(),
-				Generation:            gen,
-				Mode:                  "stage",
-				SessionID:             ses.SessionID,
-				SeatIndex:             &seatIdx,
-				ExperienceID:          ses.ExperienceID,
-				ReleaseID:             ses.ReleaseID,
-				ManifestHash:          ses.ManifestHash,
-				ZoneID:                ses.ZoneID,
-				ScenePlacement:        seat.ScenePlacement,
-				Locale:                effLocale,
-				PreloadManifestHashes: preload,
-				LeaseDurationMs:       &lease,
-				UpdatedAt:             now,
-			}, nil
+				DeviceID:        deviceID,
+				HostEpoch:       o.ledger.HostEpoch(),
+				Generation:      gen,
+				Mode:            "stage",
+				SessionID:       ses.SessionID,
+				SeatIndex:       &seatIdx,
+				ExperienceID:    ses.ExperienceID,
+				ReleaseID:       ses.ReleaseID,
+				ManifestHash:    ses.ManifestHash,
+				ZoneID:          ses.ZoneID,
+				ScenePlacement:  seat.ScenePlacement,
+				Locale:          effLocale,
+				LeaseDurationMs: &lease,
+				UpdatedAt:       now,
+			}
 		case "running":
 			return core.DeviceDesiredState{
 				DeviceID:        deviceID,
@@ -445,36 +475,63 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 				Locale:          effLocale,
 				LeaseDurationMs: &lease,
 				UpdatedAt:       now,
-			}, nil
+			}
 		case "paused":
 			return core.DeviceDesiredState{
-				DeviceID:              deviceID,
-				HostEpoch:             o.ledger.HostEpoch(),
-				Generation:            gen,
-				Mode:                  "paused",
-				SessionID:             ses.SessionID,
-				SeatIndex:             &seatIdx,
-				ExperienceID:          ses.ExperienceID,
-				ReleaseID:             ses.ReleaseID,
-				ManifestHash:          ses.ManifestHash,
-				ZoneID:                ses.ZoneID,
-				ScenePlacement:        seat.ScenePlacement,
-				Locale:                effLocale,
-				PreloadManifestHashes: preload,
-				LeaseDurationMs:       &lease,
-				UpdatedAt:             now,
-			}, nil
+				DeviceID:        deviceID,
+				HostEpoch:       o.ledger.HostEpoch(),
+				Generation:      gen,
+				Mode:            "paused",
+				SessionID:       ses.SessionID,
+				SeatIndex:       &seatIdx,
+				ExperienceID:    ses.ExperienceID,
+				ReleaseID:       ses.ReleaseID,
+				ManifestHash:    ses.ManifestHash,
+				ZoneID:          ses.ZoneID,
+				ScenePlacement:  seat.ScenePlacement,
+				Locale:          effLocale,
+				LeaseDurationMs: &lease,
+				UpdatedAt:       now,
+			}
 		}
 	}
-
 	return core.DeviceDesiredState{
-		DeviceID:              deviceID,
-		HostEpoch:             o.ledger.HostEpoch(),
-		Generation:            gen,
-		Mode:                  "idle",
-		PreloadManifestHashes: preload,
-		UpdatedAt:             now,
-	}, nil
+		DeviceID:   deviceID,
+		HostEpoch:  o.ledger.HostEpoch(),
+		Generation: gen,
+		Mode:       "idle",
+		UpdatedAt:  now,
+	}
+}
+
+func (o *Orchestrator) getOrInitGeneration(deviceID string) (int64, error) {
+	gen, err := o.ledger.GetDeviceGeneration(deviceID)
+	if err != nil {
+		return 0, err
+	}
+	if gen == 0 {
+		return o.ledger.EnsureDeviceGeneration(deviceID)
+	}
+	return gen, nil
+}
+
+func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState, error) {
+	gen, err := o.getOrInitGeneration(deviceID)
+	if err != nil {
+		return core.DeviceDesiredState{}, err
+	}
+	activeSessions, err := o.ledger.ListActiveSessions()
+	if err != nil {
+		return core.DeviceDesiredState{}, err
+	}
+	latches, err := o.ledger.ListSafetyLatches()
+	if err != nil {
+		return core.DeviceDesiredState{}, err
+	}
+	o.mu.RLock()
+	now := o.now().UTC().Format(time.RFC3339)
+	o.mu.RUnlock()
+	return o.materializeDesired(deviceID, gen, activeSessions, latches, now), nil
 }
 
 // RenewalFor returns an independent LeaseRenewalFrame without incrementing generation.
@@ -518,6 +575,14 @@ func (o *Orchestrator) HandleObserved(obs core.DeviceObservedState) error {
 	if obs.Mode == "ready" && (ses.Status == "staging" || ses.Status == "ready_barrier") &&
 		obs.ActiveSessionID == ses.SessionID && obs.AppliedHostEpoch == o.ledger.HostEpoch() && obs.AppliedGeneration == curGen {
 		stamp := fmt.Sprintf("%d:%d", obs.AppliedHostEpoch, obs.AppliedGeneration)
+		expectedStamps := make(map[string]string, len(ses.Seats))
+		for _, seat := range ses.Seats {
+			sg, err := o.ledger.GetDeviceGeneration(seat.DeviceID)
+			if err != nil {
+				return err
+			}
+			expectedStamps[seat.DeviceID] = fmt.Sprintf("%d:%d", o.ledger.HostEpoch(), sg)
+		}
 		o.mu.Lock()
 		if o.ready[ses.SessionID] == nil {
 			o.ready[ses.SessionID] = map[string]string{}
@@ -525,7 +590,7 @@ func (o *Orchestrator) HandleObserved(obs core.DeviceObservedState) error {
 		o.ready[ses.SessionID][obs.DeviceID] = stamp
 		allReady := true
 		for _, seat := range ses.Seats {
-			if _, ok := o.ready[ses.SessionID][seat.DeviceID]; !ok {
+			if o.ready[ses.SessionID][seat.DeviceID] != expectedStamps[seat.DeviceID] {
 				allReady = false
 				break
 			}
@@ -563,6 +628,13 @@ func (o *Orchestrator) HandleObserved(obs core.DeviceObservedState) error {
 }
 
 func (o *Orchestrator) StartSession(sessionID string) (core.ShowSession, error) {
+	cur, err := o.ledger.GetSession(sessionID)
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	if err := o.checkSessionReady(cur); err != nil {
+		return core.ShowSession{}, err
+	}
 	s, err := o.ledger.StartSession(sessionID)
 	if err != nil {
 		return s, err
@@ -588,6 +660,13 @@ func (o *Orchestrator) PauseSession(sessionID string) (core.ShowSession, error) 
 }
 
 func (o *Orchestrator) ResumeSession(sessionID string) (core.ShowSession, error) {
+	cur, err := o.ledger.GetSession(sessionID)
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	if err := o.checkSessionReady(cur); err != nil {
+		return core.ShowSession{}, err
+	}
 	s, err := o.ledger.ResumeSession(sessionID)
 	if err != nil {
 		return s, err
@@ -614,13 +693,42 @@ func (o *Orchestrator) AbortPrelaunchSession(sessionID string) (core.ShowSession
 }
 
 func (o *Orchestrator) HotSwapSeat(sessionID string, seatIndex int, fromDeviceID, toDeviceID, reason string) (core.ShowSession, error) {
-	o.mu.RLock()
-	_, active := o.creds[toDeviceID]
-	o.mu.RUnlock()
-	if !active {
-		return core.ShowSession{}, fmt.Errorf("%w: replacement device %s not enrolled/active", ErrPrecondition, toDeviceID)
+	if open, reason := o.ledger.CircuitStatus(); open {
+		return core.ShowSession{}, fmt.Errorf("%w: %s", ledger.ErrLedgerCircuitOpen, reason)
 	}
-	return o.ledger.HotSwapSeat(sessionID, seatIndex, fromDeviceID, toDeviceID, reason)
+	ses, err := o.ledger.GetSession(sessionID)
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	zone, err := o.ledger.GetZone(ses.ZoneID)
+	if err != nil {
+		return core.ShowSession{}, fmt.Errorf("%w: zone %s: %v", ErrPrecondition, ses.ZoneID, err)
+	}
+	cart, err := o.ledger.GetCartridge(ses.ManifestHash)
+	if err != nil {
+		return core.ShowSession{}, fmt.Errorf("%w: cartridge %s: %v", ErrPrecondition, ses.ManifestHash, err)
+	}
+	latches, err := o.ledger.ListSafetyLatches()
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	if latchBlocks(latches, zone.ZoneID, []core.SeatAssignment{{SeatIndex: seatIndex, DeviceID: toDeviceID}}) {
+		return core.ShowSession{}, fmt.Errorf("%w: active safety latch blocks replacement device %s", ErrPrecondition, toDeviceID)
+	}
+	o.mu.RLock()
+	err = o.checkDeviceReadyLocked(toDeviceID, zone, cart, o.now())
+	o.mu.RUnlock()
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	updated, err := o.ledger.HotSwapSeat(sessionID, seatIndex, fromDeviceID, toDeviceID, reason)
+	if err != nil {
+		return core.ShowSession{}, err
+	}
+	o.mu.Lock()
+	delete(o.ready, sessionID)
+	o.mu.Unlock()
+	return updated, nil
 }
 
 func (o *Orchestrator) CloseSession(sessionID, recordID, outcome, faultSummary string, settled *core.MoneyAmount) (core.ClosureRecord, error) {
@@ -687,8 +795,18 @@ func (o *Orchestrator) BuildOverview() (Overview, error) {
 	}
 	o.mu.RUnlock()
 
+	activeSessions := make([]core.ShowSession, 0)
+	for _, s := range sessions {
+		switch s.Status {
+		case "staging", "ready_barrier", "running", "paused", "ending":
+			activeSessions = append(activeSessions, s)
+		}
+	}
+	nowRFC := now.UTC().Format(time.RFC3339)
 	for i := range views {
-		if d, err := o.DesiredStateFor(views[i].Registration.DeviceID); err == nil {
+		devID := views[i].Registration.DeviceID
+		if gen, err := o.getOrInitGeneration(devID); err == nil {
+			d := o.materializeDesired(devID, gen, activeSessions, latches, nowRFC)
 			views[i].Desired = &d
 		}
 	}

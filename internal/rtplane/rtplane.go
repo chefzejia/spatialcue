@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	gridCellSizeM   = 2.0
+	gridCellSizeM   = 3.0
 	proximityRadius = 3.0
 	warningDistM    = 1.5
 	criticalDistM   = 0.9
 	stalePeerAfter  = 1000 * time.Millisecond
+	evictPeerAfter  = 10 * time.Second
 	MaxRoomKVBytes  = 1 << 20 // 1 MiB per room
 )
 
@@ -178,6 +179,15 @@ func (s *SafetyServer) addToGridLocked(p *peerEntry, mapID string, cell gridKey)
 	p.inGrid = true
 }
 
+func (s *SafetyServer) evictExpiredLocked(now time.Time) {
+	for id, p := range s.peers {
+		if now.Sub(p.hostReceivedAt) > evictPeerAfter {
+			s.removeFromGridLocked(p)
+			delete(s.peers, id)
+		}
+	}
+}
+
 // HandlePacket decodes, authenticates, updates the grid, and returns an encoded SafetyProximityFrame for shared_venue_origin.
 func (s *SafetyServer) HandlePacket(pkt []byte, remote *net.UDPAddr) ([]byte, *net.UDPAddr, bool) {
 	frame, err := core.DecodePoseFrame(pkt, func(deviceID string) ([]byte, bool) {
@@ -197,6 +207,7 @@ func (s *SafetyServer) HandlePacket(pkt []byte, remote *net.UDPAddr) ([]byte, *n
 		return nil, nil, false
 	}
 	now := s.now()
+	s.evictExpiredLocked(now)
 	entry, exists := s.peers[frame.DeviceID]
 	if exists {
 		if frame.StreamEpoch < entry.streamEpoch {
@@ -321,6 +332,9 @@ func (s *SafetyServer) LivePoses() []LivePeerView {
 	out := make([]LivePeerView, 0, len(s.peers))
 	for _, p := range s.peers {
 		age := now.Sub(p.hostReceivedAt)
+		if age > evictPeerAfter {
+			continue
+		}
 		if age < 0 {
 			age = 0
 		}

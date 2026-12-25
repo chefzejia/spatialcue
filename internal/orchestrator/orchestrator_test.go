@@ -125,9 +125,6 @@ func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
 	if sRun.Status != "running" {
 		t.Fatalf("expected auto-start to running, got %s", sRun.Status)
 	}
-	if err := o.SetPreload("hd_1", []string{mh}); err != nil {
-		t.Fatal(err)
-	}
 	dRun, _ := o.DesiredStateFor("hd_1")
 	if len(dRun.PreloadManifestHashes) != 0 || dRun.Mode != "running" {
 		t.Fatalf("running desired must omit preloadManifestHashes: %+v", dRun)
@@ -151,7 +148,7 @@ func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
 	}
 
 	// Venue SafetyLatch overrides idle desired state -> emergency_stop without lease.
-	if err := l.UpsertSafetyLatch(core.SafetyLatch{
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{
 		LatchID: "lat_v", Scope: "venue", Active: true, Reason: "estop",
 	}); err != nil {
 		t.Fatal(err)
@@ -184,7 +181,7 @@ func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
 	if err := l.RegisterCartridge(localCart, 1024); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_v", Scope: "venue", Active: false, Reason: "clear"}); err != nil {
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_v", Scope: "venue", Active: false, Reason: "clear"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := l.IssueGrant(core.AccessGrant{GrantID: "gr_local", Issuer: "pos", ExperienceID: "exp_local", SeatCount: 1, ExpiresAt: exp}); err != nil {
@@ -263,11 +260,115 @@ func TestDesiredStateLocaleInheritanceAndClear(t *testing.T) {
 	if err != nil || d2.Locale != "en" {
 		t.Fatalf("seat 1 inheritance failed: %+v err=%v", d2, err)
 	}
-	if err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_l", Scope: "venue", Active: true, Reason: "estop"}); err != nil {
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_l", Scope: "venue", Active: true, Reason: "estop"}); err != nil {
 		t.Fatal(err)
 	}
 	dStop, _ := o.DesiredStateFor("hd_1")
 	if dStop.Mode != "emergency_stop" || dStop.Locale != "" {
 		t.Fatalf("emergency_stop must clear desired locale: %+v", dStop)
+	}
+}
+
+func TestHardenedOrchestratorGatesAndRoomAuth(t *testing.T) {
+	o, l, _, _, clock := setupTestOrch(t)
+	if err := l.UpsertZone(core.SpaceZone{
+		ZoneID: "z_h", Label: "Hall", WidthM: 10, DepthM: 10,
+		AnchorCapability: "shared_venue_origin", TrackingMapID: "map_1", MaxConcurrentHeadsets: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := core.ExperienceCartridge{
+		ExperienceID: "exp_a", ReleaseID: "rel_1", Title: "A",
+		Runtime: core.RuntimeTarget{RuntimeKind: "rt", RuntimeVersion: "abi-1"},
+		Entrypoint: "main.pck", InteractionModel: "interactive", NominalDurationSeconds: 60,
+		SpaceRequirement: core.SpaceRequirement{MinWidthM: 2, MinDepthM: 2, AnchorRequirement: "shared_venue_origin", MinPlayers: 1, MaxPlayers: 2},
+		Assets: []core.ContentBlob{{Path: "main.pck", SHA256: "sha256:" + strings.Repeat("a", 64), Bytes: 10}},
+	}
+	c.ManifestHash, _ = core.ComputeManifestHash(c)
+	if err := l.RegisterCartridge(c, 1024); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{"hd_1", "1"}, {"hd_2", "2"}, {"hd_3", "3"}} {
+		if _, err := o.EnrollHeadset(core.HeadsetRegistration{
+			DeviceID: pair[0], HardwareProfile: "gen1", CredentialFingerprint: "sha256:" + strings.Repeat(pair[1], 64),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tel1 := core.DeviceTelemetry{
+		DeviceID: "hd_1", BootID: "b1", UptimeMs: 100,
+		InstalledRuntimes: []core.InstalledRuntime{{RuntimeKind: "rt", RuntimeVersion: "abi-1"}},
+		BatteryPercent: 90, FreeStorageBytes: 1000000, TrackingMapID: "map_1",
+		TrackingHealth: "ready", NetworkHealth: "ok", CachedManifestHashes: []string{c.ManifestHash},
+	}
+	if err := o.RecordTelemetry(tel1); err != nil {
+		t.Fatal(err)
+	}
+	exp := clock.Add(time.Hour).Format(time.RFC3339)
+	if _, _, err := l.IssueGrant(core.AccessGrant{GrantID: "gr_a", Issuer: "pos", ExperienceID: "exp_a", SeatCount: 1, ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+	// Mismatched experienceId rejected.
+	if _, err := o.LaunchSession(ledger.SessionCreateRequest{
+		SessionID: "ses_bad_exp", GrantIDs: []string{"gr_a"}, ZoneID: "z_h",
+		ExperienceID: "exp_other", ManifestHash: c.ManifestHash,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_1"}},
+	}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition on mismatched experienceId, got %v", err)
+	}
+	if _, err := o.LaunchSession(ledger.SessionCreateRequest{
+		SessionID: "ses_gate", GrantIDs: []string{"gr_a"}, ZoneID: "z_h", ManifestHash: c.ManifestHash,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// HotSwapSeat rejects unready hd_2 (no telemetry).
+	if _, err := o.HotSwapSeat("ses_gate", 0, "hd_1", "hd_2", "swap"); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition swapping unready device, got %v", err)
+	}
+	// AuthorizeSessionRoom denies non-seated device and write while staging.
+	if _, err := o.AuthorizeSessionRoom("ses_gate", "hd_3", false); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for non-seated device, got %v", err)
+	}
+	if _, err := o.AuthorizeSessionRoom("ses_gate", "hd_1", true); !errors.Is(err, ledger.ErrConflict) {
+		t.Fatalf("expected ErrConflict for write during staging, got %v", err)
+	}
+	// StartSession rejects when safety latch is active or telemetry is stale.
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_g", Scope: "venue", Active: true, Reason: "estop"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.StartSession("ses_gate"); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition starting under active latch, got %v", err)
+	}
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_g", Scope: "venue", Active: false, Reason: "clear"}); err != nil {
+		t.Fatal(err)
+	}
+	*clock = clock.Add(6 * time.Second)
+	if _, err := o.StartSession("ses_gate"); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition starting with stale telemetry, got %v", err)
+	}
+	if err := o.RecordTelemetry(tel1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.StartSession("ses_gate"); err != nil {
+		t.Fatalf("StartSession failed after recovery: %v", err)
+	}
+	if _, err := o.PauseSession("ses_gate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_g", Scope: "zone", TargetID: "z_h", Active: true, Reason: "zone_stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.ResumeSession("ses_gate"); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("expected ErrPrecondition resuming under zone latch, got %v", err)
+	}
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_g", Scope: "zone", TargetID: "z_h", Active: false, Reason: "clear"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.ResumeSession("ses_gate"); err != nil {
+		t.Fatalf("ResumeSession failed after clear: %v", err)
+	}
+	if seatIdx, err := o.AuthorizeSessionRoom("ses_gate", "hd_1", true); err != nil || seatIdx != 0 {
+		t.Fatalf("expected authorized seat 0, got seat=%d err=%v", seatIdx, err)
 	}
 }

@@ -154,6 +154,71 @@ func TestSafetyGridMapIsolationStreamEpochStaleAndRevocation(t *testing.T) {
 	}
 }
 
+func TestSafetyGridCrossCellRadiusAndGhostEviction(t *testing.T) {
+	srv, err := NewSafetyServer("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	clock := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	srv.SetClock(func() time.Time { return clock })
+
+	kA := []byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	kB := []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+	srv.SetDeviceKey("hd_a", kA)
+	srv.SetDeviceKey("hd_b", kB)
+
+	send := func(f core.DevicePoseFrame, key []byte) (core.SafetyProximityFrame, bool) {
+		pkt, err := core.EncodePoseFrame(f, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, _, ok := srv.HandlePacket(pkt, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9999})
+		if !ok {
+			return core.SafetyProximityFrame{}, false
+		}
+		out, err := core.DecodeProximityFrame(reply, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, true
+	}
+
+	// hd_b at x=2.5 (cell 0), hd_a at x=0.0 (cell 0); hd_b moves to x=3.1 (cell 1), distance 2.5m from hd_a at x=0.6 (cell 0).
+	if _, ok := send(core.DevicePoseFrame{
+		DeviceID: "hd_b", StreamEpoch: 1, AnchorMode: "shared_venue_origin", TrackingMapID: "map_1",
+		Seq: 1, UptimeMs: 100, PositionM: core.Position3M{X: 3.1, Y: 1.6, Z: 0}, HeadingDeg: 0,
+		TrackingState: "ready", BoundaryStatus: "ok",
+	}, kB); !ok {
+		t.Fatal("hd_b send failed")
+	}
+	prox, ok := send(core.DevicePoseFrame{
+		DeviceID: "hd_a", StreamEpoch: 1, AnchorMode: "shared_venue_origin", TrackingMapID: "map_1",
+		Seq: 1, UptimeMs: 100, PositionM: core.Position3M{X: 0.6, Y: 1.6, Z: 0}, HeadingDeg: 0,
+		TrackingState: "ready", BoundaryStatus: "ok",
+	}, kA)
+	if !ok || len(prox.NearbyPeers) != 1 || prox.NearbyPeers[0].PeerDeviceID != "hd_b" {
+		t.Fatalf("expected 2.5m cross-cell peer hd_b detected, got %+v", prox)
+	}
+
+	// After 11s without packets, hd_b is evicted from both LivePoses() and the proximity grid.
+	clock = clock.Add(11 * time.Second)
+	for _, lv := range srv.LivePoses() {
+		if lv.DeviceID == "hd_b" {
+			t.Fatalf("expected expired hd_b filtered from LivePoses, got %+v", lv)
+		}
+	}
+	proxAfter, ok := send(core.DevicePoseFrame{
+		DeviceID: "hd_a", StreamEpoch: 1, AnchorMode: "shared_venue_origin", TrackingMapID: "map_1",
+		Seq: 2, UptimeMs: 11100, PositionM: core.Position3M{X: 0.6, Y: 1.6, Z: 0}, HeadingDeg: 0,
+		TrackingState: "ready", BoundaryStatus: "ok",
+	}, kA)
+	if !ok || len(proxAfter.NearbyPeers) != 0 || proxAfter.ProximityRisk != "none" {
+		t.Fatalf("expected offline ghost hd_b evicted from grid, got %+v", proxAfter)
+	}
+}
+
 func TestTier1SessionRoomClockCASKVAndQuota(t *testing.T) {
 	rm := NewRoomManager()
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)

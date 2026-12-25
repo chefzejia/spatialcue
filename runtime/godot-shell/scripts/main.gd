@@ -63,6 +63,7 @@ func _ready() -> void:
 		str(opts["anchor_mode"]),
 		str(opts["tracking_map_id"]),
 		rig,
+		cas_store.next_stream_epoch(),
 	)
 
 func _parse_args(args: PackedStringArray) -> Dictionary:

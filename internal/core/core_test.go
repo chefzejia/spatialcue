@@ -261,4 +261,49 @@ func TestBCP47LocaleValidationAndManifestHashCompat(t *testing.T) {
 			t.Fatalf("desired mode %q with locale unexpectedly passed", mode)
 		}
 	}
+
+	// Empty non-nil supportedLocales / localizedTitles rejected.
+	emptyArr := loc
+	emptyArr.SupportedLocales = []string{}
+	if err := ValidateCartridge(emptyArr, 4096); err == nil {
+		t.Fatal("empty non-nil supportedLocales unexpectedly passed")
+	}
+	emptyMap := loc
+	emptyMap.LocalizedTitles = map[string]string{}
+	if err := ValidateCartridge(emptyMap, 4096); err == nil {
+		t.Fatal("empty non-nil localizedTitles unexpectedly passed")
+	}
+
+	// Duplicate preloadManifestHashes rejected.
+	h := "sha256:" + strings.Repeat("a", 64)
+	dupPreload := DeviceDesiredState{
+		DeviceID: "hd_1", HostEpoch: 1, Generation: 1, Mode: "idle",
+		PreloadManifestHashes: []string{h, h}, UpdatedAt: "2026-12-25T12:00:00Z",
+	}
+	if err := ValidateDeviceDesiredState(dupPreload); err == nil {
+		t.Fatal("duplicate preloadManifestHashes unexpectedly passed")
+	}
+
+	// ClosureRecord duplicate grantIds, participatingDeviceIds, and invalid seatSwaps rejected.
+	validClosure := ClosureRecord{
+		RecordID: "rec_1", SessionID: "ses_1", GrantIDs: []string{"gr_1"}, ZoneID: "z1",
+		ExperienceID: "exp_1", ReleaseID: "rel_1", ManifestHash: h,
+		ParticipatingDeviceIDs: []string{"hd_1"}, Outcome: "completed",
+		StartedAt: "2026-12-25T12:00:00Z", EndedAt: "2026-12-25T12:05:00Z",
+	}
+	dupGrant := validClosure
+	dupGrant.GrantIDs = []string{"gr_1", "gr_1"}
+	if err := ValidateClosureRecord(dupGrant); err == nil {
+		t.Fatal("duplicate closure grantIds unexpectedly passed")
+	}
+	dupPart := validClosure
+	dupPart.ParticipatingDeviceIDs = []string{"hd_1", "hd_1"}
+	if err := ValidateClosureRecord(dupPart); err == nil {
+		t.Fatal("duplicate closure participatingDeviceIds unexpectedly passed")
+	}
+	badSwap := validClosure
+	badSwap.SeatSwaps = []SeatSwapAudit{{SeatIndex: 0, FromDeviceID: "hd_1", ToDeviceID: "hd_1", SwappedAt: "2026-12-25T12:01:00Z", Reason: "bad"}}
+	if err := ValidateClosureRecord(badSwap); err == nil {
+		t.Fatal("self-swap closure record unexpectedly passed")
+	}
 }

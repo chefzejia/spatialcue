@@ -50,15 +50,23 @@ func on_start(_p_room_api) -> void:
 func _press_switch(idx: int) -> void:
 	if not _active or _completed or _pressed[idx]:
 		return
-	_pressed[idx] = true
-	set_mesh_emission(_switch_nodes[idx], Color(0.18, 0.90, 0.45), 2.5)
-	_sync_hud()
 	if room_api != null:
 		var key := "switch_a" if idx == 0 else "switch_b"
 		var cas_res: Dictionary = await room_api.claim_entity(key, 0)
 		print("[cartridge:beta] claim %s -> %s" % [key, JSON.stringify(cas_res)])
+		if not bool(cas_res.get("ok", false)):
+			return
+		_pressed[idx] = true
+		set_mesh_emission(_switch_nodes[idx], Color(0.18, 0.90, 0.45), 2.5)
+		_sync_hud()
 		var kv_res: Dictionary = await room_api.set_kv(key, "on")
 		print("[cartridge:beta] set_kv %s=on -> %s" % [key, JSON.stringify(kv_res)])
+		if _pressed[0] and _pressed[1] and not _door_published:
+			_publish_door_open()
+		return
+	_pressed[idx] = true
+	set_mesh_emission(_switch_nodes[idx], Color(0.18, 0.90, 0.45), 2.5)
+	_sync_hud()
 	if _pressed[0] and _pressed[1] and not _door_published:
 		_publish_door_open()
 

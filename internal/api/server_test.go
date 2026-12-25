@@ -312,4 +312,102 @@ func TestAPIEndToEndAuthCASRangeAndRoom(t *testing.T) {
 	if res.StatusCode != http.StatusOK || err != nil || d2.Locale != "zh-CN" {
 		t.Fatalf("expected desired locale zh-CN, got status=%d err=%v d=%+v", res.StatusCode, err, d2)
 	}
+
+	// Missing CAS blob on register rejected.
+	missingCart := core.ExperienceCartridge{
+		ExperienceID: "exp_miss", ReleaseID: "rel1", Title: "Missing",
+		Runtime: core.RuntimeTarget{RuntimeKind: "rt", RuntimeVersion: "abi-1"},
+		Entrypoint: "main.pck", InteractionModel: "interactive", NominalDurationSeconds: 60,
+		SpaceRequirement: core.SpaceRequirement{MinWidthM: 2, MinDepthM: 2, AnchorRequirement: "local_stage", MinPlayers: 1, MaxPlayers: 1},
+		Assets: []core.ContentBlob{{Path: "main.pck", SHA256: "sha256:" + strings.Repeat("9", 64), Bytes: 12}},
+	}
+	missingCart.ManifestHash, _ = core.ComputeManifestHash(missingCart)
+	res = doJSON("POST", "/api/v1/cartridges/register", missingCart, opHdr)
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 registering cartridge with missing CAS blob, got %d", res.StatusCode)
+	}
+
+	// UpsertLatch returns populated updatedAt.
+	res = doJSON("POST", "/api/v1/latches", map[string]any{
+		"latchId": "lat_api", "scope": "venue", "active": false, "reason": "check",
+	}, opHdr)
+	var latResp core.SafetyLatch
+	err = json.NewDecoder(res.Body).Decode(&latResp)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || err != nil || !core.IsRFC3339(latResp.UpdatedAt) {
+		t.Fatalf("expected populated updatedAt from latch upsert, status=%d err=%v got=%+v", res.StatusCode, err, latResp)
+	}
+
+	// Room write returns 409 while staging; cross-session access returns 403; spoofed seatIndex ignored.
+	res = doJSON("POST", "/api/v1/sessions/ses_good_loc/room/cas", map[string]any{"entityId": "e1", "expectedVersion": 0, "seatIndex": 99}, devHdr2)
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 writing room while staging, got %d", res.StatusCode)
+	}
+	if res = doJSON("POST", "/api/v1/sessions/ses_good_loc/start", nil, opHdr); res.StatusCode != http.StatusOK {
+		t.Fatalf("start ses_good_loc failed: %d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = doJSON("POST", "/api/v1/sessions/ses_good_loc/room/cas", map[string]any{"entityId": "e1", "expectedVersion": 0, "seatIndex": 99}, devHdr2)
+	var casResp struct {
+		OwnerSeat int  `json:"ownerSeat"`
+		OK        bool `json:"ok"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&casResp)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || err != nil || !casResp.OK || casResp.OwnerSeat != 0 {
+		t.Fatalf("expected server-derived ownerSeat=0 ignoring spoofed 99, status=%d err=%v got=%+v", res.StatusCode, err, casResp)
+	}
+	// hd3 is active & enrolled, NOT seated in ses_good_loc -> 403 on read/CAS/KV.
+	fp3 := "sha256:" + strings.Repeat("c", 64)
+	res = doJSON("POST", "/api/v1/headsets/enroll", core.HeadsetRegistration{
+		DeviceID: "hd3", HardwareProfile: "gen1", CredentialFingerprint: fp3,
+	}, opHdr)
+	res.Body.Close()
+	devHdr3 := map[string]string{"X-Device-Id": "hd3", "X-Device-Fingerprint": fp3}
+	for _, tc := range []struct {
+		m, p string
+		b    any
+	}{
+		{"GET", "/api/v1/sessions/ses_good_loc/room", nil},
+		{"POST", "/api/v1/sessions/ses_good_loc/room/cas", map[string]any{"entityId": "e2", "expectedVersion": 0, "seatIndex": 0}},
+		{"POST", "/api/v1/sessions/ses_good_loc/room/kv", map[string]any{"key": "k", "value": "v"}},
+	} {
+		r3 := doJSON(tc.m, tc.p, tc.b, devHdr3)
+		r3.Body.Close()
+		if r3.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 for unseated hd3 %s %s, got %d", tc.m, tc.p, r3.StatusCode)
+		}
+	}
+
+	// Operator login cookie flow.
+	res = doJSON("POST", "/api/v1/auth/login", map[string]string{"token": opTok}, nil)
+	cookies := res.Cookies()
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(cookies) == 0 {
+		t.Fatalf("expected login cookie, status=%d cookies=%d", res.StatusCode, len(cookies))
+	}
+	reqC, _ := http.NewRequest("GET", ts.URL+"/api/v1/overview", nil)
+	reqC.AddCookie(cookies[0])
+	resC, err := http.DefaultClient.Do(reqC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resC.Body.Close()
+	if resC.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with login cookie, got %d", resC.StatusCode)
+	}
+
+	// CAS concurrency limit (MaxCASConcurrency: 2) returns 429 when saturated.
+	srvRaw := ts.Config.Handler.(*Server)
+	srvRaw.casSem <- struct{}{}
+	srvRaw.casSem <- struct{}{}
+	res429 := doJSON("GET", "/cas/sha256/"+blobHex, nil, devHdr2)
+	res429.Body.Close()
+	<-srvRaw.casSem
+	<-srvRaw.casSem
+	if res429.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when CAS semaphore full, got %d", res429.StatusCode)
+	}
 }

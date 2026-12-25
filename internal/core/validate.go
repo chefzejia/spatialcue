@@ -197,6 +197,9 @@ func ValidateCartridge(c ExperienceCartridge, maxPackageBytes int64) error {
 	if c.ExperienceID == "" || c.ReleaseID == "" || c.Title == "" {
 		return errors.New("cartridge requires experienceId, releaseId, and title")
 	}
+	if c.SupportedLocales != nil && len(c.SupportedLocales) == 0 {
+		return errors.New("supportedLocales must not be empty when present")
+	}
 	if len(c.SupportedLocales) > 0 {
 		seenLoc := make(map[string]struct{}, len(c.SupportedLocales))
 		for _, loc := range c.SupportedLocales {
@@ -208,6 +211,9 @@ func ValidateCartridge(c ExperienceCartridge, maxPackageBytes int64) error {
 			}
 			seenLoc[loc] = struct{}{}
 		}
+	}
+	if c.LocalizedTitles != nil && len(c.LocalizedTitles) == 0 {
+		return errors.New("localizedTitles must not be empty when present")
 	}
 	for loc, title := range c.LocalizedTitles {
 		if !IsLocale(loc) {
@@ -519,10 +525,15 @@ func ValidateDeviceDesiredState(d DeviceDesiredState) error {
 	default:
 		return fmt.Errorf("invalid desired mode %q", d.Mode)
 	}
+	seenPreload := make(map[string]struct{}, len(d.PreloadManifestHashes))
 	for _, h := range d.PreloadManifestHashes {
 		if !IsSHA256(h) {
 			return fmt.Errorf("invalid preload manifestHash %q", h)
 		}
+		if _, dup := seenPreload[h]; dup {
+			return fmt.Errorf("duplicate preload manifestHash %q", h)
+		}
+		seenPreload[h] = struct{}{}
 	}
 	return nil
 }
@@ -624,6 +635,34 @@ func ValidateClosureRecord(r ClosureRecord) error {
 	}
 	if len(r.GrantIDs) == 0 || len(r.ParticipatingDeviceIDs) == 0 {
 		return errors.New("closure record requires non-empty grantIds and participatingDeviceIds")
+	}
+	seenGrants := make(map[string]struct{}, len(r.GrantIDs))
+	for _, g := range r.GrantIDs {
+		if g == "" {
+			return errors.New("closure record contains empty grantId")
+		}
+		if _, dup := seenGrants[g]; dup {
+			return fmt.Errorf("duplicate grantId %q in closure record", g)
+		}
+		seenGrants[g] = struct{}{}
+	}
+	seenParts := make(map[string]struct{}, len(r.ParticipatingDeviceIDs))
+	for _, d := range r.ParticipatingDeviceIDs {
+		if d == "" {
+			return errors.New("closure record contains empty participatingDeviceId")
+		}
+		if _, dup := seenParts[d]; dup {
+			return fmt.Errorf("duplicate participatingDeviceId %q in closure record", d)
+		}
+		seenParts[d] = struct{}{}
+	}
+	for _, sw := range r.SeatSwaps {
+		if sw.FromDeviceID == "" || sw.ToDeviceID == "" || sw.FromDeviceID == sw.ToDeviceID {
+			return errors.New("invalid seat swap devices in closure record")
+		}
+		if sw.SeatIndex < 0 || sw.Reason == "" || !IsRFC3339(sw.SwappedAt) {
+			return errors.New("invalid seat swap event in closure record")
+		}
 	}
 	if !IsRFC3339(r.StartedAt) || !IsRFC3339(r.EndedAt) {
 		return errors.New("closure record requires RFC 3339 startedAt and endedAt")

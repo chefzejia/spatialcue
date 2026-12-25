@@ -40,7 +40,7 @@ func TestHostEpochGenerationAndLatchPersistAcrossReopen(t *testing.T) {
 	if err != nil || g != 2 {
 		t.Fatalf("BumpDeviceGeneration got %d err %v", g, err)
 	}
-	if err := l.UpsertSafetyLatch(core.SafetyLatch{
+	if _, err := l.UpsertSafetyLatch(core.SafetyLatch{
 		LatchID: "lat_venue",
 		Scope:   "venue",
 		Active:  true,
@@ -273,5 +273,99 @@ func TestSessionAndSeatLocalePersistenceAcrossHotSwap(t *testing.T) {
 	}
 	if swapped.Seats[0].DeviceID != "hd_99" || swapped.Seats[0].Locale != "zh-CN" || swapped.Locale != "en" {
 		t.Fatalf("hot-swap lost locale: %+v", swapped)
+	}
+}
+
+func TestZoneCapHotSwapBusyCloseValidationAndCircuitRecovery(t *testing.T) {
+	l, _ := openTestLedger(t)
+	h := "sha256:" + strings.Repeat("f", 64)
+	exp := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+
+	// UpsertSafetyLatch returns populated UpdatedAt.
+	savedLat, err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_ts", Scope: "venue", Active: false, Reason: "init"})
+	if err != nil || !core.IsRFC3339(savedLat.UpdatedAt) {
+		t.Fatalf("expected valid UpdatedAt from UpsertSafetyLatch, got %+v err=%v", savedLat, err)
+	}
+
+	if err := l.UpsertZone(core.SpaceZone{
+		ZoneID: "z_cap", Label: "Cap 2", WidthM: 5, DepthM: 5, AnchorCapability: "local_stage", MaxConcurrentHeadsets: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range []string{"gr_a", "gr_b", "gr_c"} {
+		if _, _, err := l.IssueGrant(core.AccessGrant{
+			GrantID: gid, Issuer: "pos", ExperienceID: "exp_1", SeatCount: 1, ExpiresAt: exp,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.ReserveAndCreateSession(SessionCreateRequest{
+		SessionID: "ses_a", GrantIDs: []string{"gr_a"}, ZoneID: "z_cap",
+		ExperienceID: "exp_1", ReleaseID: "rel_1", ManifestHash: h,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_a"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ReserveAndCreateSession(SessionCreateRequest{
+		SessionID: "ses_b", GrantIDs: []string{"gr_b"}, ZoneID: "z_cap",
+		ExperienceID: "exp_1", ReleaseID: "rel_1", ManifestHash: h,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_b"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Third headset in maxConcurrentHeadsets=2 zone rejected across active sessions.
+	if _, err := l.ReserveAndCreateSession(SessionCreateRequest{
+		SessionID: "ses_c", GrantIDs: []string{"gr_c"}, ZoneID: "z_cap",
+		ExperienceID: "exp_1", ReleaseID: "rel_1", ManifestHash: h,
+		Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_c"}},
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict exceeding zone cap across sessions, got %v", err)
+	}
+	// HotSwapSeat rejects device busy in another active session.
+	if _, err := l.HotSwapSeat("ses_a", 0, "hd_a", "hd_b", "bad_swap"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict swapping busy hd_b into ses_a, got %v", err)
+	}
+	if _, err := l.StartSession("ses_a"); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid closure payload (faulted without faultSummary) leaves running session untouched!
+	if _, err := l.CloseSession("ses_a", "rec_bad", "faulted", "", nil); err == nil {
+		t.Fatal("expected error for faulted closure without faultSummary")
+	}
+	sesA, err := l.GetSession("ses_a")
+	if err != nil || sesA.Status != "running" {
+		t.Fatalf("bad CloseSession params mutated running session: %+v err=%v", sesA, err)
+	}
+	// Valid close succeeds; duplicate record_id returns ErrConflict WITHOUT tripping circuit breaker.
+	if _, err := l.CloseSession("ses_a", "rec_a", "completed", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.StartSession("ses_b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CloseSession("ses_b", "rec_a", "completed", "", nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for duplicate record_id, got %v", err)
+	}
+	if open, _ := l.CircuitStatus(); open {
+		t.Fatal("duplicate record_id must not trip circuit breaker")
+	}
+	// Real storage write failure trips breaker; once writes succeed and ending count hits 0, breaker auto-clears.
+	if _, err := l.db.Exec(`PRAGMA query_only=ON;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CloseSession("ses_b", "rec_b", "completed", "", nil); !errors.Is(err, ErrLedgerCircuitOpen) {
+		t.Fatalf("expected ErrLedgerCircuitOpen, got %v", err)
+	}
+	if open, _ := l.CircuitStatus(); !open {
+		t.Fatal("expected circuit open after storage failure")
+	}
+	if _, err := l.db.Exec(`PRAGMA query_only=OFF;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CloseSession("ses_b", "rec_b", "completed", "", nil); err != nil {
+		t.Fatalf("retry CloseSession failed: %v", err)
+	}
+	if open, _ := l.CircuitStatus(); open {
+		t.Fatal("expected circuit breaker auto-cleared once no ending sessions remain")
 	}
 }

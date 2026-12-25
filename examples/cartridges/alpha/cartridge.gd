@@ -44,15 +44,21 @@ func on_start(_p_room_api) -> void:
 func _activate_beacon(idx: int) -> void:
 	if not _active or _completed or _lit[idx]:
 		return
-	_lit[idx] = true
-	set_mesh_emission(_cores[idx], Color(0.14, 0.85, 1.0), 3.0)
-	_sync_hud()
 	if room_api != null:
 		var key := "beacon_%d" % idx
 		var cas_res: Dictionary = await room_api.claim_entity(key, 0)
 		print("[cartridge:alpha] claim %s -> %s" % [key, JSON.stringify(cas_res)])
+		if not bool(cas_res.get("ok", false)):
+			return
+		_lit[idx] = true
+		set_mesh_emission(_cores[idx], Color(0.14, 0.85, 1.0), 3.0)
+		_sync_hud()
 		var kv_res: Dictionary = await room_api.set_kv(key, "lit")
 		print("[cartridge:alpha] set_kv %s=lit -> %s" % [key, JSON.stringify(kv_res)])
+		return
+	_lit[idx] = true
+	set_mesh_emission(_cores[idx], Color(0.14, 0.85, 1.0), 3.0)
+	_sync_hud()
 
 func on_room_snapshot(snap: Dictionary) -> void:
 	var kv: Dictionary = snap.get("kv", {})

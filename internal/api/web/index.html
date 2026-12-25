@@ -432,6 +432,21 @@ let lastRoomSnap = null;
 let lastRoomErr = null;
 let lastRoomHasSession = false;
 let launchMsgState = null;
+let pollTimer = null;
+let refreshInFlight = false;
+
+function startPolling() {
+  if (pollTimer === null) {
+    pollTimer = setInterval(refresh, 500);
+  }
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
 
 function t(key, params = {}) {
   const dict = I18N[lang] || I18N.en;
@@ -529,6 +544,7 @@ async function api(path, method = 'GET', body = null) {
   }
   const res = await fetch(path, opts);
   if (res.status === 401) {
+    stopPolling();
     document.getElementById('app').classList.add('hidden');
     document.getElementById('loginBox').classList.remove('hidden');
     throw new Error('unauthorized');
@@ -654,9 +670,9 @@ function drawRadar(ov) {
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(px, py, 0.9 * scale, 0, Math.PI * 2); ctx.stroke();
 
-    // Heading arrow (-Z forward when headingDeg == 0)
+    // Heading arrow (-Z forward when headingDeg == 0; clockwise +Y heading -> +X at 90 deg)
     const rad = (p.headingDeg || 0) * Math.PI / 180;
-    const dx = -Math.sin(rad) * 18;
+    const dx = Math.sin(rad) * 18;
     const dy = -Math.cos(rad) * 18;
     ctx.strokeStyle = col;
     ctx.lineWidth = 2;
@@ -790,7 +806,7 @@ function render(ov) {
       ? `<span class="badge ok">${esc(t('online'))}</span>`
       : `<span class="badge bad">${esc(t('offline'))}</span>`;
     const act = h.registration.status === 'active'
-      ? `<button class="danger" onclick="revoke('${esc(h.registration.deviceId)}')">${esc(t('revoke'))}</button>`
+      ? `<button class="danger" data-act="revoke" data-id="${esc(h.registration.deviceId)}">${esc(t('revoke'))}</button>`
       : '-';
     return `<tr>
       <td>${esc(h.registration.deviceId)}</td>
@@ -811,25 +827,26 @@ function render(ov) {
     const seats = s.seats.map(x => `#${x.seatIndex}:${x.deviceId}${x.locale ? '(' + x.locale + ')' : ''}`).join(', ');
     const zoneCell = s.locale ? `${s.zoneId} [${s.locale}]` : s.zoneId;
     let acts = '';
+    const sidEsc = esc(s.sessionId);
     if (s.status === 'staging' || s.status === 'ready_barrier') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/start')">${esc(t('start'))}</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/abort')">${esc(t('abort'))}</button>`;
+      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/start">${esc(t('start'))}</button> `;
+      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/abort">${esc(t('abort'))}</button>`;
     } else if (s.status === 'running') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/pause')">${esc(t('pause'))}</button> `;
-      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">${esc(t('swap'))}</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">${esc(t('close'))}</button>`;
+      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/pause">${esc(t('pause'))}</button> `;
+      acts += `<button data-act="swap" data-sid="${sidEsc}">${esc(t('swap'))}</button> `;
+      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('close'))}</button>`;
     } else if (s.status === 'paused') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/resume')">${esc(t('resume'))}</button> `;
-      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">${esc(t('swap'))}</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'aborted'})">${esc(t('close'))}</button>`;
+      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/resume">${esc(t('resume'))}</button> `;
+      acts += `<button data-act="swap" data-sid="${sidEsc}">${esc(t('swap'))}</button> `;
+      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="aborted">${esc(t('close'))}</button>`;
     } else if (s.status === 'ending') {
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">${esc(t('retryClose'))}</button>`;
+      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('retryClose'))}</button>`;
     }
     return `<tr><td>${esc(s.sessionId)}</td><td>${esc(tEnum(s.status))}</td><td>${esc(zoneCell)}</td><td>${esc(seats)}</td><td>${s.swapHistory.length}</td><td>${acts}</td></tr>`;
   }).join('');
 
   document.getElementById('latchesBody').innerHTML = ov.latches.map(l => {
-    const act = l.active ? `<button onclick="clearLatch('${esc(l.latchId)}','${esc(l.scope)}','${esc(l.targetId || '')}')">${esc(t('clear'))}</button>` : '-';
+    const act = l.active ? `<button data-act="clearLatch" data-id="${esc(l.latchId)}" data-scope="${esc(l.scope)}" data-target="${esc(l.targetId || '')}">${esc(t('clear'))}</button>` : '-';
     return `<tr><td>${esc(l.latchId)}</td><td>${esc(tEnum(l.scope))}</td><td>${esc(l.targetId || '*')}</td><td>${esc(l.active ? t('yes') : t('no'))}</td><td>${esc(l.reason)}</td><td>${act}</td></tr>`;
   }).join('');
 
@@ -839,12 +856,28 @@ function render(ov) {
 }
 
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
   try {
     const ov = await api('/api/v1/overview');
     render(ov);
+    startPolling();
     await refreshRoom(ov);
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    refreshInFlight = false;
+  }
 }
+
+document.getElementById('app').addEventListener('click', ev => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'revoke') revoke(btn.dataset.id);
+  else if (act === 'post') post(btn.dataset.path, btn.dataset.outcome ? { outcome: btn.dataset.outcome } : {});
+  else if (act === 'swap') swapPrompt(btn.dataset.sid);
+  else if (act === 'clearLatch') clearLatch(btn.dataset.id, btn.dataset.scope, btn.dataset.target);
+});
 
 function fillOnline() {
   if (!lastData) return;
@@ -933,7 +966,6 @@ async function quickLaunch() {
 
 applyStaticI18n();
 refresh();
-setInterval(refresh, 500);
 </script>
 </body>
 </html>

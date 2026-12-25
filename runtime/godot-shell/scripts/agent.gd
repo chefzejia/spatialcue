@@ -80,6 +80,7 @@ var last_proximity_risk: String = "none"
 
 var _poll_accum: float = 0.0
 var _polling: bool = false
+var _staging_inflight: bool = false
 var _last_renewal_msec: int = 0
 
 func configure(opts: Dictionary, p_cas: Node, p_rig: Node, p_safety: Node, p_lobby: Node, p_cartridge_rt: Node) -> void:
@@ -294,43 +295,91 @@ func _apply_desired(d: Dictionary) -> void:
 		lease_deadline_msec = Time.get_ticks_msec() + ttl_ms
 		mode = "staging"
 		await _report_observed()
-		var ok := await _ensure_cartridge_staged(sid, mh, seat_index)
-		if not ok:
+		if loaded_manifest_hash == mh:
+			if lobby_ui != null:
+				lobby_ui.set_lobby_visible(false)
+			mode = "ready"
 			await _report_observed()
-			return
-		if lobby_ui != null:
-			lobby_ui.set_lobby_visible(false)
-		mode = "ready"
-		await _report_observed()
+		elif not _staging_inflight:
+			_stage_async(d_epoch, d_gen, sid, mh, seat_index, "stage")
 		return
 
 	if d_mode == "running":
-		if active_session_id != sid or loaded_manifest_hash != mh:
-			active_session_id = sid
-			active_manifest_hash = mh
-			var ok := await _ensure_cartridge_staged(sid, mh, seat_index)
-			if not ok:
-				applied_host_epoch = d_epoch
-				applied_generation = d_gen
-				await _report_observed()
-				return
-		if lobby_ui != null:
-			lobby_ui.set_lobby_visible(false)
+		var was_paused: bool = (mode == "paused" and active_session_id == sid and loaded_manifest_hash == mh)
 		applied_host_epoch = d_epoch
 		applied_generation = d_gen
+		active_session_id = sid
+		active_manifest_hash = mh
 		lease_deadline_msec = Time.get_ticks_msec() + ttl_ms
+		if loaded_manifest_hash != mh:
+			mode = "staging"
+			await _report_observed()
+			if not _staging_inflight:
+				_stage_async(d_epoch, d_gen, sid, mh, seat_index, "running")
+			return
+		if lobby_ui != null:
+			lobby_ui.set_lobby_visible(false)
 		mode = "running"
 		await _report_observed()
 		var room_client := RoomClient.new(cas_store, sid, seat_index)
 		if cartridge_rt != null:
-			cartridge_rt.start(room_client)
+			if was_paused:
+				cartridge_rt.resume(room_client)
+			else:
+				cartridge_rt.start(room_client)
 		return
 
 	if d_mode == "paused":
 		applied_host_epoch = d_epoch
 		applied_generation = d_gen
+		active_session_id = sid
+		active_manifest_hash = mh
 		lease_deadline_msec = Time.get_ticks_msec() + ttl_ms
+		if loaded_manifest_hash != mh:
+			mode = "staging"
+			await _report_observed()
+			if not _staging_inflight:
+				_stage_async(d_epoch, d_gen, sid, mh, seat_index, "paused")
+			return
+		if cartridge_rt != null:
+			cartridge_rt.pause()
 		mode = "paused"
+		await _report_observed()
+
+func _stage_async(d_epoch: int, d_gen: int, sid: String, mh: String, seat_index: int, target_mode: String) -> void:
+	_staging_inflight = true
+	var ok: bool = await _ensure_cartridge_staged(sid, mh, seat_index)
+	_staging_inflight = false
+	var still_same: bool = (active_session_id == sid and active_manifest_hash == mh and mode not in ["idle", "emergency_stop"])
+	if not ok:
+		if still_same and applied_host_epoch == d_epoch and applied_generation == d_gen:
+			await _report_observed()
+		return
+	if not still_same:
+		if cartridge_rt != null:
+			cartridge_rt.stop_and_clear()
+		loaded_manifest_hash = ""
+		return
+	if lobby_ui != null:
+		lobby_ui.set_lobby_visible(false)
+	var eff_mode: String = target_mode
+	if mode == "running" or mode == "paused":
+		eff_mode = mode
+	elif mode == "staging" and applied_generation >= d_gen:
+		eff_mode = target_mode
+	if eff_mode == "running":
+		mode = "running"
+		await _report_observed()
+		var rc := RoomClient.new(cas_store, sid, seat_index)
+		if cartridge_rt != null:
+			cartridge_rt.start(rc)
+	elif eff_mode == "paused":
+		if cartridge_rt != null:
+			cartridge_rt.pause()
+		mode = "paused"
+		await _report_observed()
+	else:
+		mode = "ready"
 		await _report_observed()
 
 func _ensure_cartridge_staged(sid: String, mh: String, seat_index: int) -> bool:
