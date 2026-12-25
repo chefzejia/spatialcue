@@ -111,3 +111,61 @@ func TestPackAndCheckAndBrokenByHand(t *testing.T) {
 		t.Fatal("tampered CAS blob unexpectedly passed")
 	}
 }
+
+func TestPackAndCheckLocalizedCartridge(t *testing.T) {
+	tmp := t.TempDir()
+	srcDir := filepath.Join(tmp, "src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.pck"), []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(tmp, "meta.json")
+	meta := `{
+  "experienceId": "exp_i18n",
+  "releaseId": "rel_1",
+  "title": "Localized Demo",
+  "supportedLocales": ["zh-CN", "en"],
+  "localizedTitles": {"zh-CN": "多语言示例", "en": "Localized Demo"},
+  "runtime": {"runtimeKind": "sample_rt", "runtimeVersion": "abi-1"},
+  "entrypoint": "main.pck",
+  "interactionModel": "interactive",
+  "nominalDurationSeconds": 60,
+  "spaceRequirement": {
+    "minWidthM": 2.0,
+    "minDepthM": 2.0,
+    "anchorRequirement": "local_stage",
+    "minPlayers": 1,
+    "maxPlayers": 2
+  }
+}`
+	if err := os.WriteFile(metaPath, []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	casDir := filepath.Join(tmp, "cas")
+	var packOut bytes.Buffer
+	if err := run([]string{"pack", "--dir", srcDir, "--meta", metaPath, "--out", casDir}, &packOut); err != nil {
+		t.Fatalf("pack localized failed: %v", err)
+	}
+	var summary struct {
+		ManifestPath string `json:"manifestPath"`
+	}
+	if err := json.Unmarshal(packOut.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"check", "--manifest", summary.ManifestPath, "--cas", casDir}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("check localized failed: %v", err)
+	}
+	raw, err := os.ReadFile(summary.ManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m core.CartridgeManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Cartridge.SupportedLocales) != 2 || m.Cartridge.LocalizedTitles["zh-CN"] != "多语言示例" {
+		t.Fatalf("unexpected localized manifest fields: %+v", m.Cartridge)
+	}
+}

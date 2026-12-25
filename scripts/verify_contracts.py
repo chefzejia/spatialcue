@@ -61,7 +61,7 @@ def check_no_hardcoding(text: str, source: str) -> None:
 
 def check_schema_node(doc: dict, obj, source: pathlib.Path) -> None:
     if isinstance(obj, dict):
-        if obj.get("type") == "object" and "properties" in obj:
+        if obj.get("type") == "object" and ("properties" in obj or "patternProperties" in obj):
             assert obj.get("additionalProperties") is False, (
                 f"{source}: object with properties missing additionalProperties: false"
             )
@@ -77,7 +77,17 @@ def check_schema_node(doc: dict, obj, source: pathlib.Path) -> None:
                 f"{source}: regex pattern uses non-RE2 lookaround: {pat!r}"
             )
             re.compile(pat)
-        for val in obj.values():
+        pat_props = obj.get("patternProperties")
+        if isinstance(pat_props, dict):
+            for pat_key, sub in pat_props.items():
+                assert not LOOKAROUND_RE.search(pat_key), (
+                    f"{source}: patternProperties key uses non-RE2 lookaround: {pat_key!r}"
+                )
+                re.compile(pat_key)
+                check_schema_node(doc, sub, source)
+        for key, val in obj.items():
+            if key == "patternProperties":
+                continue
             check_schema_node(doc, val, source)
     elif isinstance(obj, list):
         for val in obj:
@@ -178,14 +188,26 @@ def validate(val, schema, root_schema: dict, path: str = "$") -> None:
                 validate(item, schema["items"], root_schema, f"{path}[{idx}]")
     if isinstance(val, dict):
         props = schema.get("properties", {})
+        pat_props = schema.get("patternProperties", {})
+        if "minProperties" in schema:
+            assert len(val) >= schema["minProperties"], (
+                f"{path}: {len(val)} properties < minProperties {schema['minProperties']}"
+            )
         for req in schema.get("required", []):
             assert req in val, f"{path}: missing required {req!r}"
-        if schema.get("additionalProperties") is False:
-            extra = set(val.keys()) - set(props.keys())
-            assert not extra, f"{path}: unexpected additionalProperties {sorted(extra)}"
+        extra = []
         for key, item in val.items():
+            matched_pat = False
+            for pat_key, sub in pat_props.items():
+                if "\n" not in key and "\r" not in key and re.fullmatch(pat_key, key):
+                    matched_pat = True
+                    validate(item, sub, root_schema, f"{path}.{key}")
             if key in props:
                 validate(item, props[key], root_schema, f"{path}.{key}")
+            elif not matched_pat:
+                extra.append(key)
+        if schema.get("additionalProperties") is False:
+            assert not extra, f"{path}: unexpected additionalProperties {sorted(extra)}"
     if "if" in schema:
         matched = True
         try:
@@ -280,6 +302,8 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
             "experienceId": "exp_demo",
             "releaseId": "rel_001",
             "title": "Demo Cartridge",
+            "supportedLocales": ["zh-CN", "en"],
+            "localizedTitles": {"zh-CN": "示例卡带", "en": "Demo Cartridge"},
             "manifestHash": h_a,
             "runtime": {"runtimeKind": "sample_runtime", "runtimeVersion": "abi-1"},
             "entrypoint": "scenes/scene..v2.glb",
@@ -378,10 +402,12 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "releaseId": "rel_001",
         "manifestHash": h_a,
         "status": "running",
+        "locale": "en",
         "seats": [
             {
                 "seatIndex": 0,
                 "deviceId": "hd_001",
+                "locale": "zh-CN",
                 "scenePlacement": {"x": 0.0, "y": 0.0, "z": 0.0, "yawDeg": 0.0},
             },
             {"seatIndex": 1, "deviceId": "hd_088"},
@@ -431,6 +457,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "releaseId": "rel_001",
         "manifestHash": h_a,
         "zoneId": "z_hall_a",
+        "locale": "zh-CN",
         "preloadManifestHashes": [h_b],
         "leaseDurationMs": 30000,
         "updatedAt": ts,
@@ -446,6 +473,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "releaseId": "rel_001",
         "manifestHash": h_a,
         "zoneId": "z_hall_a",
+        "locale": "zh-CN",
         "scenePlacement": {"x": 1.0, "y": 0.0, "z": -1.0, "yawDeg": 90.0},
         "leaseDurationMs": 30000,
         "updatedAt": ts,
@@ -779,6 +807,36 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         fail_case(f"guard catches {bad_sample}", lambda s=bad_sample: check_no_hardcoding(s, "selftest"))
     for ok_sample in ("community", "request", "question", "status", "custom", "epoch"):
         check_no_hardcoding(ok_sample, "selftest")
+
+    # 15. BCP 47 locale rules across cartridge, session, seat, and desired state
+    for bad_loc in ("zh_CN", "123", "en\n", "", "english"):
+        b = copy.deepcopy(pos_cart)
+        b["cartridge"]["supportedLocales"] = [bad_loc]
+        fail_case(f"supportedLocales bad {bad_loc!r}", lambda b=b: validate(b, s_cart, s_cart))
+        b2 = copy.deepcopy(pos_cart)
+        b2["cartridge"]["localizedTitles"] = {bad_loc: "Title"}
+        fail_case(f"localizedTitles bad key {bad_loc!r}", lambda b2=b2: validate(b2, s_cart, s_cart))
+        b3 = copy.deepcopy(pos_session_run)
+        b3["locale"] = bad_loc
+        fail_case(f"session bad locale {bad_loc!r}", lambda b3=b3: validate(b3, def_schema("ShowSession"), s_orch))
+        b4 = copy.deepcopy(pos_session_run)
+        b4["seats"][0]["locale"] = bad_loc
+        fail_case(f"seat bad locale {bad_loc!r}", lambda b4=b4: validate(b4, def_schema("ShowSession"), s_orch))
+    b = copy.deepcopy(pos_cart)
+    b["cartridge"]["supportedLocales"] = ["zh-CN", "zh-CN"]
+    fail_case("duplicate supportedLocales", lambda: validate(b, s_cart, s_cart))
+    b = copy.deepcopy(pos_cart)
+    b["cartridge"]["localizedTitles"] = {}
+    fail_case("empty localizedTitles", lambda: validate(b, s_cart, s_cart))
+    b = copy.deepcopy(pos_cart)
+    b["cartridge"]["localizedTitles"] = {"zh-CN": ""}
+    fail_case("empty localizedTitles value", lambda: validate(b, s_cart, s_cart))
+    b = copy.deepcopy(des_idle)
+    b["locale"] = "en"
+    fail_case("idle desired with locale", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
+    b = copy.deepcopy(des_estop)
+    b["locale"] = "zh-CN"
+    fail_case("emergency_stop desired with locale", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
 
     print(f"ok: all positive fixtures and {neg_count} negative tests passed")
 

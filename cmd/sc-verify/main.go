@@ -23,6 +23,8 @@ type packMeta struct {
 	ExperienceID           string                `json:"experienceId"`
 	ReleaseID              string                `json:"releaseId"`
 	Title                  string                `json:"title"`
+	SupportedLocales       []string              `json:"supportedLocales,omitempty"`
+	LocalizedTitles        map[string]string     `json:"localizedTitles,omitempty"`
 	Runtime                core.RuntimeTarget    `json:"runtime"`
 	Entrypoint             string                `json:"entrypoint"`
 	InteractionModel       string                `json:"interactionModel"`
@@ -140,6 +142,8 @@ func runPack(args []string, stdout io.Writer) error {
 		ExperienceID:           meta.ExperienceID,
 		ReleaseID:              meta.ReleaseID,
 		Title:                  meta.Title,
+		SupportedLocales:       meta.SupportedLocales,
+		LocalizedTitles:        meta.LocalizedTitles,
 		Runtime:                meta.Runtime,
 		Entrypoint:             meta.Entrypoint,
 		InteractionModel:       meta.InteractionModel,

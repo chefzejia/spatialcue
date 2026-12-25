@@ -342,6 +342,7 @@ func (s *Server) handleLaunchSession(w http.ResponseWriter, r *http.Request) {
 		ExperienceID string                `json:"experienceId"`
 		ReleaseID    string                `json:"releaseId"`
 		ManifestHash string                `json:"manifestHash"`
+		Locale       string                `json:"locale"`
 		Seats        []core.SeatAssignment `json:"seats"`
 	}
 	if !decodeJSON(w, r, &body) {
@@ -354,6 +355,7 @@ func (s *Server) handleLaunchSession(w http.ResponseWriter, r *http.Request) {
 		ExperienceID: body.ExperienceID,
 		ReleaseID:    body.ReleaseID,
 		ManifestHash: body.ManifestHash,
+		Locale:       body.Locale,
 		Seats:        body.Seats,
 	})
 	if err != nil {

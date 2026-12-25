@@ -242,7 +242,11 @@ def main() -> int:
             st, body = http_json(f"{base_url}/api/v1/sessions", "POST", {
                 "sessionId": "ses_alpha", "grantIds": ["gr_alpha"], "zoneId": "z_hall_a",
                 "manifestHash": alpha["manifestHash"],
-                "seats": [{"seatIndex": 0, "deviceId": "hd_godot_1"}, {"seatIndex": 1, "deviceId": "hd_godot_2"}],
+                "locale": "en",
+                "seats": [
+                    {"seatIndex": 0, "deviceId": "hd_godot_1", "locale": "zh-CN"},
+                    {"seatIndex": 1, "deviceId": "hd_godot_2"},
+                ],
             }, op_hdr)
             assert st == 201, f"launch alpha failed: {st} {body}"
 
@@ -250,15 +254,18 @@ def main() -> int:
             assert sups[0].has_log("[cartridge:alpha] staged glb") and sups[1].has_log("[cartridge:alpha] staged glb"), (
                 f"alpha glb not staged on both:\n{sups[0].tail()}\n{sups[1].tail()}"
             )
+            assert sups[0].has_log("locale=zh-CN") and sups[1].has_log("locale=en"), (
+                f"alpha per-seat/inherited locale missing:\n{sups[0].tail()}\n{sups[1].tail()}"
+            )
             assert sups[0].has_log("claim beacon_0") and sups[1].has_log("claim beacon_2"), (
                 f"alpha cooperative CAS claims missing:\n{sups[0].tail()}\n{sups[1].tail()}"
             )
             assert sups[0].has_log("lease renewed") or sups[1].has_log("lease renewed"), (
                 f"lease renewal log missing:\n{sups[0].tail()}"
             )
-            print("[e2e] 2-player ses_alpha completed with cooperative Tier 1 CAS/KV sync & closure #1")
+            print("[e2e] 2-player ses_alpha completed with locale override (zh-CN/en), cooperative Tier 1 CAS/KV sync & closure #1")
 
-            # --- 2-player Session Beta (verifies clean exit-42 recycle on BOTH headsets) ---
+            # --- 2-player Session Beta (verifies clean exit-42 recycle on BOTH headsets + zh-CN session locale) ---
             st, _ = http_json(f"{base_url}/api/v1/grants", "POST", {
                 "grantId": "gr_beta", "issuer": "e2e", "experienceId": beta["experienceId"], "seatCount": 2,
             }, op_hdr)
@@ -266,6 +273,7 @@ def main() -> int:
             st, body = http_json(f"{base_url}/api/v1/sessions", "POST", {
                 "sessionId": "ses_beta", "grantIds": ["gr_beta"], "zoneId": "z_hall_a",
                 "manifestHash": beta["manifestHash"],
+                "locale": "zh-CN",
                 "seats": [{"seatIndex": 0, "deviceId": "hd_godot_1"}, {"seatIndex": 1, "deviceId": "hd_godot_2"}],
             }, op_hdr)
             assert st == 201, f"launch beta failed: {st} {body}"
@@ -273,6 +281,9 @@ def main() -> int:
             wait_until("ses_beta closed", 30, lambda: session_status("ses_beta") == "closed")
             for s in sups:
                 assert s.recycle_count >= 1, f"{s.name} did not recycle exit 42:\n{s.tail()}"
+            assert sups[0].has_log("[cartridge:beta] staged glb") and sups[0].has_log("locale=zh-CN") and sups[1].has_log("locale=zh-CN"), (
+                f"beta zh-CN session locale missing:\n{sups[0].tail()}\n{sups[1].tail()}"
+            )
             assert sups[0].has_log("claim switch_a") and sups[1].has_log("claim switch_b"), (
                 f"beta cooperative switch claims missing:\n{sups[0].tail()}\n{sups[1].tail()}"
             )

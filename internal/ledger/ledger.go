@@ -153,6 +153,7 @@ func initSchema(db *sql.DB) error {
 			manifest_hash TEXT NOT NULL,
 			status TEXT NOT NULL,
 			seats_json TEXT NOT NULL,
+			locale TEXT,
 			swap_history_json TEXT NOT NULL,
 			started_at TEXT,
 			created_at TEXT NOT NULL,
@@ -179,6 +180,37 @@ func initSchema(db *sql.DB) error {
 		if _, err := db.Exec(s); err != nil {
 			return fmt.Errorf("init schema: %w", err)
 		}
+	}
+	return ensureSessionLocaleColumn(db)
+}
+
+func ensureSessionLocaleColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(show_sessions)`)
+	if err != nil {
+		return fmt.Errorf("inspect show_sessions: %w", err)
+	}
+	hasLocale := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan show_sessions pragma: %w", err)
+		}
+		if name == "locale" {
+			hasLocale = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if hasLocale {
+		return nil
+	}
+	if _, err := db.Exec(`ALTER TABLE show_sessions ADD COLUMN locale TEXT`); err != nil {
+		return fmt.Errorf("migrate show_sessions locale: %w", err)
 	}
 	return nil
 }
@@ -756,6 +788,7 @@ type SessionCreateRequest struct {
 	ReleaseID    string
 	ManifestHash string
 	Seats        []core.SeatAssignment
+	Locale       string
 	Now          time.Time
 }
 
@@ -776,6 +809,7 @@ func (l *Ledger) ReserveAndCreateSession(req SessionCreateRequest) (core.ShowSes
 		ManifestHash: req.ManifestHash,
 		Status:       "staging",
 		Seats:        req.Seats,
+		Locale:       req.Locale,
 		SwapHistory:  []core.SeatSwapEvent{},
 		CreatedAt:    ts,
 		UpdatedAt:    ts,
@@ -887,9 +921,9 @@ func insertSessionTx(tx *sql.Tx, s core.ShowSession) error {
 		return err
 	}
 	_, err = tx.Exec(`
-		INSERT INTO show_sessions(session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, swap_history_json, started_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, s.SessionID, string(gj), s.ZoneID, s.ExperienceID, s.ReleaseID, s.ManifestHash, s.Status, string(sj), string(swj), nullString(s.StartedAt), s.CreatedAt, s.UpdatedAt)
+		INSERT INTO show_sessions(session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, locale, swap_history_json, started_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, s.SessionID, string(gj), s.ZoneID, s.ExperienceID, s.ReleaseID, s.ManifestHash, s.Status, string(sj), nullString(s.Locale), string(swj), nullString(s.StartedAt), s.CreatedAt, s.UpdatedAt)
 	return err
 }
 
@@ -915,8 +949,8 @@ func updateSessionTx(tx *sql.Tx, s core.ShowSession) error {
 func scanSession(row interface{ Scan(...any) error }) (core.ShowSession, error) {
 	var s core.ShowSession
 	var gj, sj, swj string
-	var started sql.NullString
-	err := row.Scan(&s.SessionID, &gj, &s.ZoneID, &s.ExperienceID, &s.ReleaseID, &s.ManifestHash, &s.Status, &sj, &swj, &started, &s.CreatedAt, &s.UpdatedAt)
+	var locale, started sql.NullString
+	err := row.Scan(&s.SessionID, &gj, &s.ZoneID, &s.ExperienceID, &s.ReleaseID, &s.ManifestHash, &s.Status, &sj, &locale, &swj, &started, &s.CreatedAt, &s.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -935,27 +969,28 @@ func scanSession(row interface{ Scan(...any) error }) (core.ShowSession, error) 
 	if s.SwapHistory == nil {
 		s.SwapHistory = []core.SeatSwapEvent{}
 	}
+	s.Locale = locale.String
 	s.StartedAt = started.String
 	return s, nil
 }
 
 func getSessionTx(tx *sql.Tx, sessionID string) (core.ShowSession, error) {
 	return scanSession(tx.QueryRow(`
-		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, swap_history_json, started_at, created_at, updated_at
+		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, locale, swap_history_json, started_at, created_at, updated_at
 		FROM show_sessions WHERE session_id = ?
 	`, sessionID))
 }
 
 func (l *Ledger) GetSession(sessionID string) (core.ShowSession, error) {
 	return scanSession(l.db.QueryRow(`
-		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, swap_history_json, started_at, created_at, updated_at
+		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, locale, swap_history_json, started_at, created_at, updated_at
 		FROM show_sessions WHERE session_id = ?
 	`, sessionID))
 }
 
 func (l *Ledger) ListSessions() ([]core.ShowSession, error) {
 	rows, err := l.db.Query(`
-		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, swap_history_json, started_at, created_at, updated_at
+		SELECT session_id, grant_ids_json, zone_id, experience_id, release_id, manifest_hash, status, seats_json, locale, swap_history_json, started_at, created_at, updated_at
 		FROM show_sessions ORDER BY created_at DESC, session_id
 	`)
 	if err != nil {

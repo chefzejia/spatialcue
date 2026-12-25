@@ -202,3 +202,63 @@ func TestWireProximityRoundTripAndAuthFailures(t *testing.T) {
 		t.Fatalf("expected ErrPacketAuth on tampered MAC, got %v", err)
 	}
 }
+
+func TestBCP47LocaleValidationAndManifestHashCompat(t *testing.T) {
+	base := sampleCartridge(t)
+	// Without localized fields, omitting them must preserve hash identically.
+	withEmpty := base
+	withEmpty.SupportedLocales = nil
+	withEmpty.LocalizedTitles = nil
+	hEmpty, err := ComputeManifestHash(withEmpty)
+	if err != nil || hEmpty != base.ManifestHash {
+		t.Fatalf("expected unchanged hash without locale fields, got %s err=%v", hEmpty, err)
+	}
+
+	// Adding supportedLocales / localizedTitles changes canonical manifestHash and validates cleanly.
+	loc := base
+	loc.SupportedLocales = []string{"zh-CN", "en"}
+	loc.LocalizedTitles = map[string]string{"zh-CN": "示例", "en": "Demo"}
+	loc.ManifestHash, err = ComputeManifestHash(loc)
+	if err != nil {
+		t.Fatalf("ComputeManifestHash localized: %v", err)
+	}
+	if loc.ManifestHash == base.ManifestHash {
+		t.Fatal("localized metadata must participate in manifestHash")
+	}
+	if err := ValidateCartridge(loc, 4096); err != nil {
+		t.Fatalf("valid localized cartridge rejected: %v", err)
+	}
+
+	// Tampering localizedTitles breaks manifestHash verification.
+	tampered := loc
+	tampered.LocalizedTitles = map[string]string{"zh-CN": "篡改", "en": "Demo"}
+	if err := ValidateCartridge(tampered, 4096); err == nil {
+		t.Fatal("expected tampered localizedTitles to fail validation")
+	}
+
+	for _, bad := range []string{"zh_CN", "123", "en\n", "english", ""} {
+		if IsLocale(bad) {
+			t.Errorf("IsLocale(%q) unexpectedly returned true", bad)
+		}
+	}
+	for _, good := range []string{"en", "zh-CN", "ja", "zh-Hans-CN"} {
+		if !IsLocale(good) {
+			t.Errorf("IsLocale(%q) unexpectedly returned false", good)
+		}
+	}
+
+	// DeviceDesiredState forbids locale in idle / emergency_stop.
+	for _, mode := range []string{"idle", "emergency_stop"} {
+		d := DeviceDesiredState{
+			DeviceID:   "hd_1",
+			HostEpoch:  1,
+			Generation: 1,
+			Mode:       mode,
+			Locale:     "en",
+			UpdatedAt:  "2026-12-25T12:00:00Z",
+		}
+		if err := ValidateDeviceDesiredState(d); err == nil {
+			t.Fatalf("desired mode %q with locale unexpectedly passed", mode)
+		}
+	}
+}

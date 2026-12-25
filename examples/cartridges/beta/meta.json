@@ -2,6 +2,11 @@
   "experienceId": "exp_switch",
   "releaseId": "rel_beta",
   "title": "Dual-Switch Gate Beta",
+  "supportedLocales": ["zh-CN", "en"],
+  "localizedTitles": {
+    "zh-CN": "双开关联动闸门 Beta",
+    "en": "Dual-Switch Gate Beta"
+  },
   "runtime": {
     "runtimeKind": "godot-openxr",
     "runtimeVersion": "abi-1"

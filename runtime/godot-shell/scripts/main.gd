@@ -7,9 +7,12 @@ const SafetyHUDScript := preload("res://scripts/safety_hud.gd")
 const LobbyUIScript := preload("res://scripts/lobby_ui.gd")
 const CartridgeRuntimeScript := preload("res://scripts/cartridge_runtime.gd")
 const AgentScript := preload("res://scripts/agent.gd")
+const I18nScript := preload("res://scripts/i18n.gd")
 
 func _ready() -> void:
 	var opts := _parse_args(OS.get_cmdline_user_args())
+	var def_locale: String = I18nScript.normalize_locale(str(opts["locale"]))
+	opts["default_locale"] = def_locale
 	if DisplayServer.get_name() != "headless":
 		if str(opts["window_title"]) != "":
 			DisplayServer.window_set_title(str(opts["window_title"]))
@@ -20,6 +23,7 @@ func _ready() -> void:
 	lobby_ui.name = "LobbyUI"
 	add_child(lobby_ui)
 	lobby_ui.configure_zone(float(opts["zone_w"]), float(opts["zone_d"]))
+	lobby_ui.set_locale(def_locale)
 
 	var rig := XRRigScript.new()
 	rig.name = "XRRig"
@@ -30,6 +34,7 @@ func _ready() -> void:
 	safety_hud.name = "SafetyHUD"
 	$SafetyOverlay.add_child(safety_hud)
 	safety_hud.configure_zone(float(opts["zone_w"]), float(opts["zone_d"]))
+	safety_hud.set_locale(def_locale)
 
 	var cas_store := CASStoreScript.new()
 	cas_store.name = "CASStore"
@@ -77,6 +82,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 		"zone_w": 8.0,
 		"zone_d": 8.0,
 		"window_title": "",
+		"locale": "",
 		"auto_play": false,
 		"auto_exit_after_complete": false,
 	}
@@ -114,6 +120,8 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 				opts["zone_d"] = float(zparts[1])
 		elif arg.begins_with("--window-title="):
 			opts["window_title"] = arg.substr(15)
+		elif arg.begins_with("--locale="):
+			opts["locale"] = arg.substr(9)
 		elif arg.begins_with("--window-pos="):
 			var wparts := arg.substr(13).split(",")
 			if wparts.size() == 2:

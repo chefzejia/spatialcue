@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/experience-cartridge.schema.json",
   "title": "SpatialCue Experience Cartridge",
-  "description": "Engine- and vendor-agnostic immutable experience cartridge manifest. OpenXR right-handed coordinates in meters (+Y up, -Z forward). manifestHash is the RFC 8785 JCS canonical SHA-256 over the full ExperienceCartridge object excluding manifestHash (covering experienceId, releaseId, title, runtime, entrypoint, interactionModel, nominalDurationSeconds, spaceRequirement, and assets). Package-size limits are enforced as external policy by the verification harness and edge host rather than self-declared inside the cartridge. The verifier enforces unique assets[].path, entrypoint membership in assets[].path, and minPlayers <= maxPlayers.",
+  "description": "Engine- and vendor-agnostic immutable experience cartridge manifest. OpenXR right-handed coordinates in meters (+Y up, -Z forward). manifestHash is the RFC 8785 JCS canonical SHA-256 over the full ExperienceCartridge object excluding manifestHash (covering experienceId, releaseId, title, runtime, entrypoint, interactionModel, nominalDurationSeconds, spaceRequirement, assets, and optional supportedLocales/localizedTitles when present). Package-size limits are enforced as external policy by the verification harness and edge host rather than self-declared inside the cartridge. The verifier enforces unique assets[].path, entrypoint membership in assets[].path, and minPlayers <= maxPlayers.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "cartridge"],
@@ -86,6 +86,26 @@
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
         "title": { "type": "string", "minLength": 1 },
+        "supportedLocales": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+          }
+        },
+        "localizedTitles": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "manifestHash": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"

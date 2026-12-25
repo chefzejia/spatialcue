@@ -32,8 +32,10 @@ type SpaceRequirement struct {
 type ExperienceCartridge struct {
 	ExperienceID           string           `json:"experienceId"`
 	ReleaseID              string           `json:"releaseId"`
-	Title                  string           `json:"title"`
-	ManifestHash           string           `json:"manifestHash"`
+	Title                  string            `json:"title"`
+	SupportedLocales       []string          `json:"supportedLocales,omitempty"`
+	LocalizedTitles        map[string]string `json:"localizedTitles,omitempty"`
+	ManifestHash           string            `json:"manifestHash"`
 	Runtime                RuntimeTarget    `json:"runtime"`
 	Entrypoint             string           `json:"entrypoint"`
 	InteractionModel       string           `json:"interactionModel"`
@@ -113,6 +115,7 @@ type SeatAssignment struct {
 	SeatIndex      int             `json:"seatIndex"`
 	DeviceID       string          `json:"deviceId"`
 	ScenePlacement *ScenePlacement `json:"scenePlacement,omitempty"`
+	Locale         string          `json:"locale,omitempty"`
 }
 
 // SeatSwapEvent records a runtime hot-swap of one seat between two headsets.
@@ -134,6 +137,7 @@ type ShowSession struct {
 	ManifestHash string           `json:"manifestHash"`
 	Status       string           `json:"status"`
 	Seats        []SeatAssignment `json:"seats"`
+	Locale       string           `json:"locale,omitempty"`
 	SwapHistory  []SeatSwapEvent  `json:"swapHistory"`
 	StartedAt    string           `json:"startedAt,omitempty"`
 	CreatedAt    string           `json:"createdAt"`
@@ -153,6 +157,7 @@ type DeviceDesiredState struct {
 	ManifestHash          string          `json:"manifestHash,omitempty"`
 	ZoneID                string          `json:"zoneId,omitempty"`
 	ScenePlacement        *ScenePlacement `json:"scenePlacement,omitempty"`
+	Locale                string          `json:"locale,omitempty"`
 	PreloadManifestHashes []string        `json:"preloadManifestHashes,omitempty"`
 	LeaseDurationMs       *int64          `json:"leaseDurationMs,omitempty"`
 	UpdatedAt             string          `json:"updatedAt"`

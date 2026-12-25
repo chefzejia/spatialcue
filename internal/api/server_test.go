@@ -267,4 +267,49 @@ func TestAPIEndToEndAuthCASRangeAndRoom(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+
+	// Locale launch validation: bad BCP 47 rejected with 400; valid session + seat override propagates.
+	res = doJSON("POST", "/api/v1/grants", map[string]any{
+		"grantId": "gr2", "issuer": "pos", "experienceId": "exp1", "seatCount": 1,
+	}, opHdr)
+	res.Body.Close()
+	fp2 := "sha256:" + strings.Repeat("e", 64)
+	res = doJSON("POST", "/api/v1/headsets/enroll", core.HeadsetRegistration{
+		DeviceID: "hd2", HardwareProfile: "gen1", CredentialFingerprint: fp2,
+	}, opHdr)
+	res.Body.Close()
+	devHdr2 := map[string]string{"X-Device-Id": "hd2", "X-Device-Fingerprint": fp2}
+	res = doJSON("POST", "/api/v1/device/telemetry", core.DeviceTelemetry{
+		DeviceID: "hd2", BootID: "b2", UptimeMs: 100,
+		InstalledRuntimes: []core.InstalledRuntime{{RuntimeKind: "rt", RuntimeVersion: "abi-1"}},
+		BatteryPercent: 90, FreeStorageBytes: 1000000, TrackingHealth: "ready", NetworkHealth: "ok", CachedManifestHashes: []string{cart.ManifestHash},
+	}, devHdr2)
+	res.Body.Close()
+
+	res = doJSON("POST", "/api/v1/sessions", map[string]any{
+		"sessionId": "ses_bad_loc", "grantIds": []string{"gr2"}, "zoneId": "z1", "manifestHash": cart.ManifestHash,
+		"locale": "zh_CN",
+		"seats":  []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd2"}},
+	}, opHdr)
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed BCP 47 locale, got %d", res.StatusCode)
+	}
+
+	res = doJSON("POST", "/api/v1/sessions", map[string]any{
+		"sessionId": "ses_good_loc", "grantIds": []string{"gr2"}, "zoneId": "z1", "manifestHash": cart.ManifestHash,
+		"locale": "en",
+		"seats":  []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd2", Locale: "zh-CN"}},
+	}, opHdr)
+	res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for valid locale session, got %d", res.StatusCode)
+	}
+	res = doJSON("GET", "/api/v1/device/desired", nil, devHdr2)
+	var d2 core.DeviceDesiredState
+	err = json.NewDecoder(res.Body).Decode(&d2)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || err != nil || d2.Locale != "zh-CN" {
+		t.Fatalf("expected desired locale zh-CN, got status=%d err=%v d=%+v", res.StatusCode, err, d2)
+	}
 }

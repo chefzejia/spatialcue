@@ -70,6 +70,7 @@ def main() -> int:
     parser.add_argument("--udp-port", type=int, default=17400)
     parser.add_argument("--token", default="demo-op-token")
     parser.add_argument("--workdir", default="/tmp/spatialcue-playground")
+    parser.add_argument("--locale", default="", help="Optional default BCP 47 locale passed to headsets (e.g. zh-CN or en)")
     parser.add_argument("--headless", action="store_true", help="Run headless (smoke/CI mode)")
     args = parser.parse_args()
 
@@ -163,17 +164,19 @@ def main() -> int:
                 f"--window-title=SpatialCue {dev_id}",
                 f"--window-pos={win_pos}",
             ]
+            if args.locale:
+                cmd.append(f"--locale={args.locale}")
             sup = WindowSupervisor(dev_id, cmd, stop_event)
             sup.start()
             sups.append(sup)
 
         print(
-            "\n=== SpatialCue Interactive Playground Ready ===\n"
-            f"  Web Ops Console & Live Radar : {base_url}/\n"
-            f"  Operator Token               : {args.token}\n"
-            "  Headset Windows              : hd_1 & hd_2 (shared_venue_origin map_hall_a)\n"
-            "  Controls                     : WASD/Arrows move · Click-look or Q/E turn · Click/F/Space interact · ESC free cursor\n"
-            "  Press Ctrl+C to stop all processes.\n",
+            "\n=== SpatialCue Interactive Playground Ready / 互动演练场已就绪 ===\n"
+            f"  Web Ops Console / 离线中控台 : {base_url}/\n"
+            f"  Operator Token / 操作员口令  : {args.token}\n"
+            "  Headsets / 头显窗口          : hd_1 & hd_2 (shared_venue_origin map_hall_a)\n"
+            "  Controls / 操作              : WASD/Arrows move · Click-look or Q/E turn · Click/F/Space interact · ESC free cursor\n"
+            "  Press Ctrl+C to stop / 按 Ctrl+C 退出.\n",
             flush=True,
         )
         while not stop_event.is_set():

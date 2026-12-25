@@ -19,6 +19,7 @@ var (
 	SafeRelPathRE = regexp.MustCompile(`^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\.\.[A-Za-z0-9_-][A-Za-z0-9._-]*)(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\.\.[A-Za-z0-9_-][A-Za-z0-9._-]*))*$`)
 	SHA256RE      = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	CurrencyRE    = regexp.MustCompile(`^[A-Z]{3}$`)
+	LocaleRE      = regexp.MustCompile(`^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$`)
 	RFC3339RE     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$`)
 )
 
@@ -36,6 +37,10 @@ func IsSHA256(s string) bool {
 
 func IsCurrency(s string) bool {
 	return !hasNewline(s) && CurrencyRE.MatchString(s)
+}
+
+func IsLocale(s string) bool {
+	return !hasNewline(s) && LocaleRE.MatchString(s)
 }
 
 func IsRFC3339(s string) bool {
@@ -173,6 +178,12 @@ func ComputeManifestHash(c ExperienceCartridge) (string, error) {
 		"spaceRequirement":       c.SpaceRequirement,
 		"assets":                 sortedAssets,
 	}
+	if len(c.SupportedLocales) > 0 {
+		payload["supportedLocales"] = c.SupportedLocales
+	}
+	if len(c.LocalizedTitles) > 0 {
+		payload["localizedTitles"] = c.LocalizedTitles
+	}
 	raw, err := canonicalMarshalJSON(payload)
 	if err != nil {
 		return "", fmt.Errorf("canonicalize cartridge: %w", err)
@@ -185,6 +196,26 @@ func ComputeManifestHash(c ExperienceCartridge) (string, error) {
 func ValidateCartridge(c ExperienceCartridge, maxPackageBytes int64) error {
 	if c.ExperienceID == "" || c.ReleaseID == "" || c.Title == "" {
 		return errors.New("cartridge requires experienceId, releaseId, and title")
+	}
+	if len(c.SupportedLocales) > 0 {
+		seenLoc := make(map[string]struct{}, len(c.SupportedLocales))
+		for _, loc := range c.SupportedLocales {
+			if !IsLocale(loc) {
+				return fmt.Errorf("invalid supportedLocale %q", loc)
+			}
+			if _, dup := seenLoc[loc]; dup {
+				return fmt.Errorf("duplicate supportedLocale %q", loc)
+			}
+			seenLoc[loc] = struct{}{}
+		}
+	}
+	for loc, title := range c.LocalizedTitles {
+		if !IsLocale(loc) {
+			return fmt.Errorf("invalid localizedTitles key %q", loc)
+		}
+		if title == "" {
+			return fmt.Errorf("empty localizedTitles value for %q", loc)
+		}
 	}
 	if !IsSHA256(c.ManifestHash) {
 		return fmt.Errorf("invalid manifestHash %q", c.ManifestHash)
@@ -380,6 +411,9 @@ func ValidateShowSession(s ShowSession) error {
 	if len(s.Seats) == 0 {
 		return errors.New("show session requires at least one seat")
 	}
+	if s.Locale != "" && !IsLocale(s.Locale) {
+		return fmt.Errorf("invalid session locale %q", s.Locale)
+	}
 	seenGrants := make(map[string]struct{}, len(s.GrantIDs))
 	for _, g := range s.GrantIDs {
 		if g == "" {
@@ -408,6 +442,9 @@ func ValidateShowSession(s ShowSession) error {
 			if err := ValidateScenePlacement(*seat.ScenePlacement); err != nil {
 				return err
 			}
+		}
+		if seat.Locale != "" && !IsLocale(seat.Locale) {
+			return fmt.Errorf("invalid seat locale %q", seat.Locale)
 		}
 	}
 	for _, sw := range s.SwapHistory {
@@ -469,8 +506,11 @@ func ValidateDeviceDesiredState(d DeviceDesiredState) error {
 				return err
 			}
 		}
+		if d.Locale != "" && !IsLocale(d.Locale) {
+			return fmt.Errorf("invalid desired locale %q", d.Locale)
+		}
 	case "idle", "emergency_stop":
-		if d.SessionID != "" || d.SeatIndex != nil || d.ExperienceID != "" || d.ReleaseID != "" || d.ManifestHash != "" || d.ZoneID != "" || d.ScenePlacement != nil || d.LeaseDurationMs != nil {
+		if d.SessionID != "" || d.SeatIndex != nil || d.ExperienceID != "" || d.ReleaseID != "" || d.ManifestHash != "" || d.ZoneID != "" || d.ScenePlacement != nil || d.Locale != "" || d.LeaseDurationMs != nil {
 			return fmt.Errorf("desired mode %q forbids session and lease fields", d.Mode)
 		}
 		if d.Mode == "emergency_stop" && len(d.PreloadManifestHashes) > 0 {

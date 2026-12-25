@@ -238,3 +238,40 @@ func TestCloseSessionWriteFailureTripsCircuitBreaker(t *testing.T) {
 		t.Fatalf("expected ErrLedgerCircuitOpen on ReserveAndCreateSession, got %v", err)
 	}
 }
+
+func TestSessionAndSeatLocalePersistenceAcrossHotSwap(t *testing.T) {
+	l, _ := openTestLedger(t)
+	h := "sha256:" + strings.Repeat("e", 64)
+	exp := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+
+	if _, _, err := l.IssueGrant(core.AccessGrant{
+		GrantID: "gr_loc", Issuer: "pos", ExperienceID: "exp_1", SeatCount: 2, ExpiresAt: exp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ses, err := l.ReserveAndCreateSession(SessionCreateRequest{
+		SessionID: "ses_loc", GrantIDs: []string{"gr_loc"}, ZoneID: "z1",
+		ExperienceID: "exp_1", ReleaseID: "rel_1", ManifestHash: h,
+		Locale: "en",
+		Seats: []core.SeatAssignment{
+			{SeatIndex: 0, DeviceID: "hd_1", Locale: "zh-CN"},
+			{SeatIndex: 1, DeviceID: "hd_2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReserveAndCreateSession locale: %v", err)
+	}
+	if ses.Locale != "en" || ses.Seats[0].Locale != "zh-CN" || ses.Seats[1].Locale != "" {
+		t.Fatalf("unexpected created locales: %+v", ses)
+	}
+	if _, err := l.StartSession("ses_loc"); err != nil {
+		t.Fatal(err)
+	}
+	swapped, err := l.HotSwapSeat("ses_loc", 0, "hd_1", "hd_99", "swap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swapped.Seats[0].DeviceID != "hd_99" || swapped.Seats[0].Locale != "zh-CN" || swapped.Locale != "en" {
+		t.Fatalf("hot-swap lost locale: %+v", swapped)
+	}
+}

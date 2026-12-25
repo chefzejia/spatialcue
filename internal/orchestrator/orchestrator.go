@@ -406,6 +406,10 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 	if ses != nil && seat != nil {
 		lease := o.leaseDurationMs
 		seatIdx := seat.SeatIndex
+		effLocale := seat.Locale
+		if effLocale == "" {
+			effLocale = ses.Locale
+		}
 		switch ses.Status {
 		case "staging", "ready_barrier":
 			return core.DeviceDesiredState{
@@ -420,6 +424,7 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 				ManifestHash:          ses.ManifestHash,
 				ZoneID:                ses.ZoneID,
 				ScenePlacement:        seat.ScenePlacement,
+				Locale:                effLocale,
 				PreloadManifestHashes: preload,
 				LeaseDurationMs:       &lease,
 				UpdatedAt:             now,
@@ -437,6 +442,7 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 				ManifestHash:    ses.ManifestHash,
 				ZoneID:          ses.ZoneID,
 				ScenePlacement:  seat.ScenePlacement,
+				Locale:          effLocale,
 				LeaseDurationMs: &lease,
 				UpdatedAt:       now,
 			}, nil
@@ -453,6 +459,7 @@ func (o *Orchestrator) DesiredStateFor(deviceID string) (core.DeviceDesiredState
 				ManifestHash:          ses.ManifestHash,
 				ZoneID:                ses.ZoneID,
 				ScenePlacement:        seat.ScenePlacement,
+				Locale:                effLocale,
 				PreloadManifestHashes: preload,
 				LeaseDurationMs:       &lease,
 				UpdatedAt:             now,

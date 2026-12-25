@@ -2,6 +2,11 @@
   "experienceId": "exp_beacon",
   "releaseId": "rel_alpha",
   "title": "Beacon Arena Alpha",
+  "supportedLocales": ["zh-CN", "en"],
+  "localizedTitles": {
+    "zh-CN": "信标能量场 Alpha",
+    "en": "Beacon Arena Alpha"
+  },
   "runtime": {
     "runtimeKind": "godot-openxr",
     "runtimeVersion": "abi-1"

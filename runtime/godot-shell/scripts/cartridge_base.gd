@@ -1,10 +1,15 @@
 extends Node3D
 
+const I18nScript := preload("res://scripts/i18n.gd")
+
 # Standard base class inherited by interactive SpatialCue cartridges.
 var ctx: Dictionary = {}
 var room_api = null
 var hud_status: String = ""
 var _interactables: Dictionary = {}
+
+func is_zh() -> bool:
+	return str(ctx.get("locale", "en")).to_lower().begins_with("zh")
 
 func load_bundled_glb(res_path: String) -> Node3D:
 	if not FileAccess.file_exists(res_path):
@@ -40,6 +45,7 @@ func register_interactable(target: Node3D, interact_id: String, prompt: String, 
 	body.add_child(col)
 
 	var lbl := Label3D.new()
+	lbl.font = I18nScript.get_cjk_font()
 	lbl.text = prompt
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 28

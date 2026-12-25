@@ -28,9 +28,10 @@ func on_stage(p_ctx: Dictionary) -> bool:
 		_cores.append(core)
 		_base_y[i] = core.position.y
 		set_mesh_emission(core, Color(0.25, 0.35, 0.45), 0.25)
-		register_interactable(core, "beacon_%d" % i, "[Click/F] Activate Beacon %d" % (i + 1), Callable(self, "_activate_beacon").bind(i), 0.42)
-	hud_status = "Beacons: 0/3 — Aim and press Click/F/Space to activate"
-	print("[cartridge:alpha] staged glb children=%d cores=%d" % [scene.get_child_count(), _cores.size()])
+		var prompt: String = ("[点击/F] 激活信标 %d" % (i + 1)) if is_zh() else ("[Click/F] Activate Beacon %d" % (i + 1))
+		register_interactable(core, "beacon_%d" % i, prompt, Callable(self, "_activate_beacon").bind(i), 0.42)
+	_sync_hud()
+	print("[cartridge:alpha] staged glb children=%d cores=%d locale=%s" % [scene.get_child_count(), _cores.size(), str(p_ctx.get("locale", "en"))])
 	return true
 
 func on_start(_p_room_api) -> void:
@@ -69,7 +70,10 @@ func _sync_hud() -> void:
 	for flag in _lit:
 		if flag:
 			count += 1
-	hud_status = "Beacons: %d/3 — %s" % [count, "ALL ACTIVATED!" if count == 3 else "Aim & press Click/F/Space"]
+	if is_zh():
+		hud_status = "信标：%d/3 — %s" % [count, "全部激活！" if count == 3 else "对准信标按 点击/F/空格 激活"]
+	else:
+		hud_status = "Beacons: %d/3 — %s" % [count, "ALL ACTIVATED!" if count == 3 else "Aim & press Click/F/Space"]
 
 func on_tick(dt: float) -> void:
 	if not _active or _completed:

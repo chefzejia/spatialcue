@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -7,7 +7,7 @@
   <style>
     :root { --bg:#0f172a; --panel:#1e293b; --border:#334155; --fg:#f1f5f9; --muted:#94a3b8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --accent:#38bdf8; }
     * { box-sizing:border-box; }
-    body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+    body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
     header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--border); background:#0b1220; }
     header h1 { margin:0; font-size:17px; letter-spacing:0.3px; }
     .badge { padding:3px 9px; border-radius:999px; font-size:12px; background:var(--panel); border:1px solid var(--border); }
@@ -30,7 +30,9 @@
     .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
     .banner { padding:10px 14px; border-radius:8px; background:#450a0a; border:1px solid var(--bad); color:#fecaca; font-weight:600; }
     .hidden { display:none; }
-    #loginBox { max-width:420px; margin:12vh auto; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:24px; }
+    #loginBox { max-width:440px; margin:12vh auto; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:24px; }
+    .loginHead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px; }
+    .loginHead h2 { margin:0; }
     #radarCanvas { width:100%; height:auto; max-width:560px; background:#0b1220; border:1px solid var(--border); border-radius:8px; display:block; }
     .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:var(--fg); white-space:pre-wrap; word-break:break-word; }
     .legend { display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; font-size:12px; color:var(--muted); }
@@ -38,23 +40,33 @@
 </head>
 <body>
   <div id="loginBox" class="hidden">
-    <h2>SpatialCue Edge Host</h2>
-    <p style="color:var(--muted)">Enter operator token to unlock local console.</p>
+    <div class="loginHead">
+      <h2 id="loginTitle">SpatialCue Edge Host</h2>
+      <select id="loginLangSel" onchange="setLang(this.value)" aria-label="Language">
+        <option value="zh-CN">中文</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+    <p id="loginDesc" style="color:var(--muted)">Enter operator token to unlock local console.</p>
     <div class="row">
       <input id="tok" type="password" placeholder="Operator token" style="flex:1">
-      <button onclick="login()">Sign in</button>
+      <button id="loginBtn" onclick="login()">Sign in</button>
     </div>
     <p id="loginErr" style="color:var(--bad)"></p>
   </div>
 
   <div id="app" class="hidden">
     <header>
-      <h1>SpatialCue Edge Host</h1>
-      <span id="epochBadge" class="badge">epoch -</span>
-      <span id="countBadge" class="badge">0 headsets</span>
-      <span id="poseBadge" class="badge">0 live poses</span>
+      <h1 id="appTitle">SpatialCue Edge Host</h1>
+      <span id="epochBadge" class="badge">-</span>
+      <span id="countBadge" class="badge">-</span>
+      <span id="poseBadge" class="badge">-</span>
       <div class="spacer"></div>
-      <button onclick="refresh()">Refresh</button>
+      <select id="langSel" onchange="setLang(this.value)" aria-label="Language">
+        <option value="zh-CN">中文</option>
+        <option value="en">English</option>
+      </select>
+      <button id="refreshBtn" onclick="refresh()">Refresh</button>
       <button id="estopBtn" class="danger" onclick="toggleVenueEstop()">Venue E-Stop</button>
     </header>
     <main>
@@ -62,64 +74,101 @@
 
       <div class="split">
         <section>
-          <h2>Live Spatial Floor Radar</h2>
+          <h2 id="hRadar">Live Spatial Floor Radar</h2>
           <canvas id="radarCanvas" width="560" height="300"></canvas>
           <div class="legend">
-            <span style="color:var(--ok)">● ready</span>
-            <span style="color:var(--warn)">● degraded/stale / &le;1.5m</span>
-            <span style="color:var(--bad)">● lost / &le;0.9m</span>
-            <span id="radarInfo">grid 1m · 8m×8m</span>
+            <span id="legReady" style="color:var(--ok)">● ready</span>
+            <span id="legWarn" style="color:var(--warn)">● degraded/stale / &le;1.5m</span>
+            <span id="legLost" style="color:var(--bad)">● lost / &le;0.9m</span>
+            <span id="radarInfo"></span>
           </div>
         </section>
 
         <section>
-          <h2>Live Tier 1 Room State</h2>
-          <div id="roomMeta" style="color:var(--muted);font-size:13px;margin-bottom:8px">No running session.</div>
+          <h2 id="hRoom">Live Tier 1 Room State</h2>
+          <div id="roomMeta" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
           <div class="mono" id="roomEntities"></div>
           <div class="mono" id="roomKV" style="margin-top:10px"></div>
         </section>
       </div>
 
       <section>
-        <h2>Headsets</h2>
+        <h2 id="hHeadsets">Headsets</h2>
         <table>
-          <thead><tr><th>Device</th><th>Status</th><th>Online</th><th>Tracking</th><th>Network</th><th>Battery</th><th>Desired</th><th>Observed</th><th>Action</th></tr></thead>
+          <thead><tr>
+            <th id="thDev">Device</th>
+            <th id="thRegStatus">Status</th>
+            <th id="thOnline">Online</th>
+            <th id="thTracking">Tracking</th>
+            <th id="thNetwork">Network</th>
+            <th id="thBattery">Battery</th>
+            <th id="thDesired">Desired</th>
+            <th id="thObserved">Observed</th>
+            <th id="thDevAction">Action</th>
+          </tr></thead>
           <tbody id="headsetsBody"></tbody>
         </table>
       </section>
 
       <section>
-        <h2>Quick Grant &amp; Launch</h2>
+        <h2 id="hLaunch">Quick Grant &amp; Launch</h2>
         <div class="row">
           <select id="launchZone"></select>
           <select id="launchCart"></select>
-          <input id="launchSeats" placeholder="deviceId1,deviceId2" style="min-width:190px">
-          <button onclick="fillOnline()">Fill Online</button>
-          <button onclick="quickLaunch()">Issue Grant &amp; Launch</button>
+          <select id="launchLocale">
+            <option value=""></option>
+            <option value="zh-CN">中文 (zh-CN)</option>
+            <option value="en">English (en)</option>
+          </select>
+          <input id="launchSeats" style="min-width:220px">
+          <button id="fillOnlineBtn" onclick="fillOnline()">Fill Online</button>
+          <button id="launchBtn" onclick="quickLaunch()">Issue Grant &amp; Launch</button>
         </div>
         <p id="launchMsg" style="color:var(--muted);margin:8px 0 0"></p>
       </section>
 
       <section>
-        <h2>Sessions</h2>
+        <h2 id="hSessions">Sessions</h2>
         <table>
-          <thead><tr><th>Session</th><th>Status</th><th>Zone</th><th>Seats</th><th>Swaps</th><th>Actions</th></tr></thead>
+          <thead><tr>
+            <th id="thSession">Session</th>
+            <th id="thSesStatus">Status</th>
+            <th id="thZone">Zone</th>
+            <th id="thSeats">Seats</th>
+            <th id="thSwaps">Swaps</th>
+            <th id="thSesActions">Actions</th>
+          </tr></thead>
           <tbody id="sessionsBody"></tbody>
         </table>
       </section>
 
       <section>
-        <h2>Safety Latches</h2>
+        <h2 id="hLatches">Safety Latches</h2>
         <table>
-          <thead><tr><th>Latch</th><th>Scope</th><th>Target</th><th>Active</th><th>Reason</th><th>Action</th></tr></thead>
+          <thead><tr>
+            <th id="thLatch">Latch</th>
+            <th id="thScope">Scope</th>
+            <th id="thTarget">Target</th>
+            <th id="thActive">Active</th>
+            <th id="thReason">Reason</th>
+            <th id="thLatchAction">Action</th>
+          </tr></thead>
           <tbody id="latchesBody"></tbody>
         </table>
       </section>
 
       <section>
-        <h2>Closure Ledger (Append-Only)</h2>
+        <h2 id="hClosures">Closure Ledger (Append-Only)</h2>
         <table>
-          <thead><tr><th>Record</th><th>Session</th><th>Outcome</th><th>Devices</th><th>Swaps</th><th>Started</th><th>Ended</th></tr></thead>
+          <thead><tr>
+            <th id="thRecord">Record</th>
+            <th id="thClSession">Session</th>
+            <th id="thOutcome">Outcome</th>
+            <th id="thDevices">Devices</th>
+            <th id="thClSwaps">Swaps</th>
+            <th id="thStarted">Started</th>
+            <th id="thEnded">Ended</th>
+          </tr></thead>
           <tbody id="closuresBody"></tbody>
         </table>
       </section>
@@ -127,7 +176,350 @@
   </div>
 
 <script>
+const I18N = {
+  'zh-CN': {
+    pageTitle: 'SpatialCue 场馆中控台',
+    brandTitle: 'SpatialCue Edge Host 场馆中控台',
+    loginDesc: '请输入操作员口令以解锁本地离线中控台。',
+    tokPlaceholder: '操作员口令',
+    signIn: '登录',
+    epochBadge: '纪元 {n}',
+    countBadge: '{n} 台头显',
+    poseBadge: '{n} 个实时位姿',
+    refresh: '刷新',
+    estopTrigger: '全场急停',
+    estopClear: '解除全场急停',
+    circuitBanner: '账本写入熔断已开启：{reason}',
+    hRadar: '实时空间雷达',
+    legReady: '● 定位就绪',
+    legWarn: '● 降级/超时 / ≤1.5m',
+    legLost: '● 丢跟 / ≤0.9m',
+    radarInfo: '1m 网格 · {w}m×{d}m{zone}',
+    radarWaiting: '等待二进制 UDP 位姿帧…',
+    staleSuffix: ' (超时)',
+    hRoom: '实时 Tier 1 房态',
+    roomEmpty: '当前无活跃场次房间。',
+    roomMeta: '房间 {id} · {state} · 已运行 {ms} ms · {bytes} B',
+    roomRunning: '运行中',
+    roomPaused: '暂停/准备中',
+    roomEntities: '实体锁 (CAS)：',
+    roomEntitiesEmpty: '实体锁 (CAS)：（无）',
+    roomKV: 'KV 黑板：',
+    roomKVEmpty: 'KV 黑板：（空）',
+    roomUnavailable: '无法读取房态：{err}',
+    hHeadsets: '头显机群',
+    thDev: '设备',
+    thRegStatus: '注册状态',
+    thOnline: '在线',
+    thTracking: '定位',
+    thNetwork: '网络',
+    thBattery: '电量',
+    thDesired: '目标态',
+    thObserved: '上报态',
+    thDevAction: '操作',
+    online: '在线',
+    offline: '离线',
+    revoke: '吊销',
+    hLaunch: '快捷发券与开演',
+    localeDefault: '设备默认语言',
+    seatsPlaceholder: 'hd_1,hd_2 或 hd_1:zh-CN,hd_2:en',
+    fillOnline: '填入在线设备',
+    launchBtn: '发券并开演',
+    launchErrMissing: '请选择区域、卡带并填写设备 ID',
+    launchedMsg: '已启动场次 {id}',
+    errorPrefix: '错误：{msg}',
+    hSessions: '场次列表',
+    thSession: '场次',
+    thSesStatus: '状态',
+    thZone: '区域 / 语言',
+    thSeats: '席位',
+    thSwaps: '换机',
+    thSesActions: '操作',
+    seatWord: '座',
+    start: '开演',
+    abort: '中止',
+    pause: '暂停',
+    resume: '恢复',
+    swap: '换机',
+    close: '闭环结束',
+    retryClose: '重试闭环',
+    hLatches: '安全急停闩锁',
+    thLatch: '闩锁',
+    thScope: '作用域',
+    thTarget: '目标',
+    thActive: '生效中',
+    thReason: '原因',
+    thLatchAction: '操作',
+    clear: '解除',
+    yes: '是',
+    no: '否',
+    hClosures: '闭环账本（追加式不可篡改）',
+    thRecord: '记录 ID',
+    thClSession: '场次',
+    thOutcome: '结果',
+    thDevices: '参与设备',
+    thClSwaps: '换机次数',
+    thStarted: '开始时间',
+    thEnded: '结束时间',
+    confirmRevoke: '确认吊销头显 {id} 吗？',
+    confirmClearEstop: '确认解除全场急停吗？',
+    confirmEstop1: '确认触发【全场紧急停止】吗？',
+    confirmEstop2: '再次确认：立即停止全部活跃头显？',
+    promptSeatIndex: '请输入要更换的席位编号（seatIndex）：',
+    promptFromDev: '请输入原设备 ID（fromDeviceId）：',
+    promptToDev: '请输入替换设备 ID（toDeviceId）：',
+    enums: {
+      active: '启用',
+      revoked: '已吊销',
+      ready: '就绪',
+      degraded: '降级',
+      lost: '丢跟',
+      ok: '正常',
+      loss_high: '高丢包',
+      idle: '空闲',
+      stage: '准备',
+      staging: '准备中',
+      ready_barrier: '等待就绪',
+      running: '运行中',
+      paused: '已暂停',
+      ending: '收尾中',
+      closed: '已闭环',
+      aborted: '已中止',
+      completed: '已完成',
+      fault: '故障',
+      faulted: '故障结束',
+      emergency_stop: '急停',
+      venue: '全场',
+      zone: '区域',
+      device: '单机',
+      local_stage: '独立站位',
+      shared_venue_origin: '共享原点',
+    },
+  },
+  'en': {
+    pageTitle: 'SpatialCue Edge Host',
+    brandTitle: 'SpatialCue Edge Host',
+    loginDesc: 'Enter operator token to unlock local console.',
+    tokPlaceholder: 'Operator token',
+    signIn: 'Sign in',
+    epochBadge: 'epoch {n}',
+    countBadge: '{n} headsets',
+    poseBadge: '{n} live poses',
+    refresh: 'Refresh',
+    estopTrigger: 'Venue E-Stop',
+    estopClear: 'Clear Venue E-Stop',
+    circuitBanner: 'LEDGER WRITE CIRCUIT OPEN: {reason}',
+    hRadar: 'Live Spatial Floor Radar',
+    legReady: '● ready',
+    legWarn: '● degraded/stale / ≤1.5m',
+    legLost: '● lost / ≤0.9m',
+    radarInfo: 'grid 1m · {w}m×{d}m{zone}',
+    radarWaiting: 'Waiting for binary UDP DevicePoseFrames...',
+    staleSuffix: ' (stale)',
+    hRoom: 'Live Tier 1 Room State',
+    roomEmpty: 'No active session room.',
+    roomMeta: 'Room {id} · {state} · elapsed {ms} ms · {bytes} B',
+    roomRunning: 'running',
+    roomPaused: 'paused/staging',
+    roomEntities: 'Entities:',
+    roomEntitiesEmpty: 'Entities: (none)',
+    roomKV: 'KV Blackboard:',
+    roomKVEmpty: 'KV Blackboard: (empty)',
+    roomUnavailable: 'Room unavailable: {err}',
+    hHeadsets: 'Headsets',
+    thDev: 'Device',
+    thRegStatus: 'Status',
+    thOnline: 'Online',
+    thTracking: 'Tracking',
+    thNetwork: 'Network',
+    thBattery: 'Battery',
+    thDesired: 'Desired',
+    thObserved: 'Observed',
+    thDevAction: 'Action',
+    online: 'online',
+    offline: 'offline',
+    revoke: 'Revoke',
+    hLaunch: 'Quick Grant & Launch',
+    localeDefault: 'Device default locale',
+    seatsPlaceholder: 'hd_1,hd_2 or hd_1:zh-CN,hd_2:en',
+    fillOnline: 'Fill Online',
+    launchBtn: 'Issue Grant & Launch',
+    launchErrMissing: 'Select zone, cartridge, and device IDs',
+    launchedMsg: 'Launched {id}',
+    errorPrefix: 'Error: {msg}',
+    hSessions: 'Sessions',
+    thSession: 'Session',
+    thSesStatus: 'Status',
+    thZone: 'Zone / Locale',
+    thSeats: 'Seats',
+    thSwaps: 'Swaps',
+    thSesActions: 'Actions',
+    seatWord: 'seat',
+    start: 'Start',
+    abort: 'Abort',
+    pause: 'Pause',
+    resume: 'Resume',
+    swap: 'Swap',
+    close: 'Close',
+    retryClose: 'Retry Close',
+    hLatches: 'Safety Latches',
+    thLatch: 'Latch',
+    thScope: 'Scope',
+    thTarget: 'Target',
+    thActive: 'Active',
+    thReason: 'Reason',
+    thLatchAction: 'Action',
+    clear: 'Clear',
+    yes: 'YES',
+    no: 'no',
+    hClosures: 'Closure Ledger (Append-Only)',
+    thRecord: 'Record',
+    thClSession: 'Session',
+    thOutcome: 'Outcome',
+    thDevices: 'Devices',
+    thClSwaps: 'Swaps',
+    thStarted: 'Started',
+    thEnded: 'Ended',
+    confirmRevoke: 'Revoke headset {id}?',
+    confirmClearEstop: 'Clear venue E-Stop?',
+    confirmEstop1: 'TRIGGER VENUE-WIDE EMERGENCY STOP?',
+    confirmEstop2: 'Confirm again: stop ALL active headsets immediately?',
+    promptSeatIndex: 'Seat index to swap:',
+    promptFromDev: 'From deviceId:',
+    promptToDev: 'Replacement deviceId:',
+    enums: {
+      active: 'active',
+      revoked: 'revoked',
+      ready: 'ready',
+      degraded: 'degraded',
+      lost: 'lost',
+      ok: 'ok',
+      loss_high: 'loss_high',
+      idle: 'idle',
+      stage: 'stage',
+      staging: 'staging',
+      ready_barrier: 'ready_barrier',
+      running: 'running',
+      paused: 'paused',
+      ending: 'ending',
+      closed: 'closed',
+      aborted: 'aborted',
+      completed: 'completed',
+      fault: 'fault',
+      faulted: 'faulted',
+      emergency_stop: 'emergency_stop',
+      venue: 'venue',
+      zone: 'zone',
+      device: 'device',
+      local_stage: 'local_stage',
+      shared_venue_origin: 'shared_venue_origin',
+    },
+  },
+};
+
+function detectInitialLang() {
+  try {
+    const saved = localStorage.getItem('sc_lang');
+    if (saved === 'zh-CN' || saved === 'en') return saved;
+  } catch (_) {}
+  const nav = (navigator.language || '').toLowerCase();
+  return nav.startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+let lang = detectInitialLang();
 let lastData = null;
+let lastRoomSnap = null;
+let lastRoomErr = null;
+let lastRoomHasSession = false;
+let launchMsgState = null;
+
+function t(key, params = {}) {
+  const dict = I18N[lang] || I18N.en;
+  let s = dict[key] ?? I18N.en[key] ?? key;
+  for (const [k, v] of Object.entries(params)) {
+    s = s.replaceAll('{' + k + '}', String(v ?? ''));
+  }
+  return s;
+}
+
+function tEnum(val) {
+  if (!val) return '-';
+  const dict = I18N[lang] || I18N.en;
+  return dict.enums[val] || val;
+}
+
+function cartTitle(c) {
+  if (!c) return '';
+  const lt = c.localizedTitles || {};
+  const base = lang.split('-')[0];
+  return lt[lang] || lt[base] || c.title || '';
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = lang;
+  document.title = t('pageTitle');
+  const map = {
+    loginTitle: 'brandTitle', loginDesc: 'loginDesc', loginBtn: 'signIn',
+    appTitle: 'brandTitle', refreshBtn: 'refresh',
+    hRadar: 'hRadar', legReady: 'legReady', legWarn: 'legWarn', legLost: 'legLost',
+    hRoom: 'hRoom', hHeadsets: 'hHeadsets',
+    thDev: 'thDev', thRegStatus: 'thRegStatus', thOnline: 'thOnline', thTracking: 'thTracking',
+    thNetwork: 'thNetwork', thBattery: 'thBattery', thDesired: 'thDesired', thObserved: 'thObserved', thDevAction: 'thDevAction',
+    hLaunch: 'hLaunch', fillOnlineBtn: 'fillOnline', launchBtn: 'launchBtn',
+    hSessions: 'hSessions', thSession: 'thSession', thSesStatus: 'thSesStatus', thZone: 'thZone', thSeats: 'thSeats', thSwaps: 'thSwaps', thSesActions: 'thSesActions',
+    hLatches: 'hLatches', thLatch: 'thLatch', thScope: 'thScope', thTarget: 'thTarget', thActive: 'thActive', thReason: 'thReason', thLatchAction: 'thLatchAction',
+    hClosures: 'hClosures', thRecord: 'thRecord', thClSession: 'thClSession', thOutcome: 'thOutcome', thDevices: 'thDevices', thClSwaps: 'thClSwaps', thStarted: 'thStarted', thEnded: 'thEnded',
+  };
+  for (const [id, key] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = t(key);
+  }
+  document.getElementById('tok').placeholder = t('tokPlaceholder');
+  document.getElementById('launchSeats').placeholder = t('seatsPlaceholder');
+  document.getElementById('langSel').value = lang;
+  document.getElementById('loginLangSel').value = lang;
+  const locSel = document.getElementById('launchLocale');
+  if (locSel && locSel.options.length > 0) {
+    locSel.options[0].textContent = t('localeDefault');
+  }
+  updateLaunchMsg();
+}
+
+function updateLaunchMsg() {
+  const el = document.getElementById('launchMsg');
+  if (!el) return;
+  if (!launchMsgState) { el.textContent = ''; return; }
+  el.textContent = t(launchMsgState.key, launchMsgState.params);
+}
+
+function rebuildDropdowns(ov, forceTextUpdate = false) {
+  const zSel = document.getElementById('launchZone');
+  if (forceTextUpdate || !zSel.dataset.loaded || zSel.options.length !== ov.zones.length) {
+    const prevZ = zSel.value;
+    zSel.innerHTML = ov.zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)} (${esc(tEnum(z.anchorCapability))})</option>`).join('');
+    if (prevZ && ov.zones.some(z => z.zoneId === prevZ)) zSel.value = prevZ;
+    zSel.dataset.loaded = '1';
+  }
+  const cSel = document.getElementById('launchCart');
+  if (forceTextUpdate || !cSel.dataset.loaded || cSel.options.length !== ov.cartridges.length) {
+    const prevC = cSel.value;
+    cSel.innerHTML = ov.cartridges.map(c => `<option value="${esc(c.manifestHash)}">${esc(cartTitle(c))} (${esc(c.releaseId)})</option>`).join('');
+    if (prevC && ov.cartridges.some(c => c.manifestHash === prevC)) cSel.value = prevC;
+    cSel.dataset.loaded = '1';
+  }
+}
+
+function setLang(next) {
+  if (next !== 'zh-CN' && next !== 'en') return;
+  lang = next;
+  try { localStorage.setItem('sc_lang', lang); } catch (_) {}
+  applyStaticI18n();
+  if (lastData) {
+    rebuildDropdowns(lastData, true);
+    render(lastData);
+    renderRoomText();
+  }
+}
 
 async function api(path, method = 'GET', body = null) {
   const opts = { method, headers: {}, credentials: 'same-origin' };
@@ -182,7 +574,11 @@ function drawRadar(ov) {
   const toX = x => cx + x * scale;
   const toY = z => cy + z * scale;
 
-  document.getElementById('radarInfo').textContent = `grid 1m · ${spanW.toFixed(1)}m×${spanD.toFixed(1)}m${zone ? ' (' + zone.zoneId + ')' : ''}`;
+  document.getElementById('radarInfo').textContent = t('radarInfo', {
+    w: spanW.toFixed(1),
+    d: spanD.toFixed(1),
+    zone: zone ? ' (' + zone.zoneId + ')' : '',
+  });
 
   // 1m grid lines
   ctx.strokeStyle = '#1e293b';
@@ -299,124 +695,146 @@ function drawRadar(ov) {
         else { lx = px; ly = py + 16; align = 'center'; }
       }
     }
-    drawLabel(`${p.deviceId}${p.stale ? ' (stale)' : ''}`, lx, ly, align, '#f1f5f9', '12px ui-monospace,monospace');
+    drawLabel(`${p.deviceId}${p.stale ? t('staleSuffix') : ''}`, lx, ly, align, '#f1f5f9', '12px ui-monospace,monospace');
   }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   if (!poses.length) {
     ctx.fillStyle = '#64748b';
     ctx.font = '13px sans-serif';
-    ctx.fillText('Waiting for binary UDP DevicePoseFrames...', cx - 135, cy + 4);
+    ctx.textAlign = 'center';
+    ctx.fillText(t('radarWaiting'), cx, cy + 4);
+    ctx.textAlign = 'left';
   }
 }
 
-async function refreshRoom(ov) {
+function renderRoomText() {
   const metaEl = document.getElementById('roomMeta');
   const entEl = document.getElementById('roomEntities');
   const kvEl = document.getElementById('roomKV');
-  const ses = (ov.sessions || []).find(s => s.status === 'running' || s.status === 'paused' || s.status === 'staging');
-  if (!ses) {
-    metaEl.textContent = 'No active session room.';
+  if (!lastRoomHasSession) {
+    metaEl.textContent = t('roomEmpty');
     entEl.textContent = '';
     kvEl.textContent = '';
     return;
   }
-  try {
-    const snap = await api('/api/v1/sessions/' + encodeURIComponent(ses.sessionId) + '/room');
-    metaEl.textContent = `Room ${snap.sessionId} · ${snap.running ? 'running' : 'paused/staging'} · elapsed ${snap.sessionElapsedMs} ms · ${snap.kvBytes} B`;
-    const ents = Object.entries(snap.entities || {}).sort().map(([k, v]) => `  ${k}: seat#${v.ownerSeat} (v${v.version})`);
-    entEl.textContent = ents.length ? 'Entities:\n' + ents.join('\n') : 'Entities: (none)';
-    const kvs = Object.entries(snap.kv || {}).sort().map(([k, v]) => {
-      let decoded = '';
-      try { decoded = atob(v.value || ''); } catch (_) { decoded = v.value; }
-      return `  ${k}: ${decoded} (v${v.version})`;
-    });
-    kvEl.textContent = kvs.length ? 'KV Blackboard:\n' + kvs.join('\n') : 'KV Blackboard: (empty)';
-  } catch (e) {
-    metaEl.textContent = 'Room unavailable: ' + e.message;
+  if (lastRoomErr) {
+    metaEl.textContent = t('roomUnavailable', { err: lastRoomErr });
+    entEl.textContent = '';
+    kvEl.textContent = '';
+    return;
   }
+  const snap = lastRoomSnap;
+  if (!snap) return;
+  metaEl.textContent = t('roomMeta', {
+    id: snap.sessionId,
+    state: snap.running ? t('roomRunning') : t('roomPaused'),
+    ms: snap.sessionElapsedMs,
+    bytes: snap.kvBytes,
+  });
+  const ents = Object.entries(snap.entities || {}).sort().map(([k, v]) => `  ${k}: ${t('seatWord')}#${v.ownerSeat} (v${v.version})`);
+  entEl.textContent = ents.length ? t('roomEntities') + '\n' + ents.join('\n') : t('roomEntitiesEmpty');
+  const kvs = Object.entries(snap.kv || {}).sort().map(([k, v]) => {
+    let decoded = '';
+    try { decoded = atob(v.value || ''); } catch (_) { decoded = v.value; }
+    return `  ${k}: ${decoded} (v${v.version})`;
+  });
+  kvEl.textContent = kvs.length ? t('roomKV') + '\n' + kvs.join('\n') : t('roomKVEmpty');
+}
+
+async function refreshRoom(ov) {
+  const ses = (ov.sessions || []).find(s => s.status === 'running' || s.status === 'paused' || s.status === 'staging');
+  if (!ses) {
+    lastRoomHasSession = false;
+    lastRoomSnap = null;
+    lastRoomErr = null;
+    renderRoomText();
+    return;
+  }
+  lastRoomHasSession = true;
+  try {
+    lastRoomSnap = await api('/api/v1/sessions/' + encodeURIComponent(ses.sessionId) + '/room');
+    lastRoomErr = null;
+  } catch (e) {
+    lastRoomErr = e.message;
+  }
+  renderRoomText();
 }
 
 function render(ov) {
   lastData = ov;
   document.getElementById('loginBox').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
-  document.getElementById('epochBadge').textContent = 'epoch ' + ov.hostEpoch;
-  document.getElementById('countBadge').textContent = ov.headsets.length + ' headsets';
-  document.getElementById('poseBadge').textContent = (ov.livePoses || []).length + ' live poses';
+  document.getElementById('epochBadge').textContent = t('epochBadge', { n: ov.hostEpoch });
+  document.getElementById('countBadge').textContent = t('countBadge', { n: ov.headsets.length });
+  document.getElementById('poseBadge').textContent = t('poseBadge', { n: (ov.livePoses || []).length });
 
   const cb = document.getElementById('circuitBanner');
   if (ov.circuitOpen) {
     cb.classList.remove('hidden');
-    cb.textContent = 'LEDGER WRITE CIRCUIT OPEN: ' + ov.circuitReason;
+    cb.textContent = t('circuitBanner', { reason: ov.circuitReason });
   } else {
     cb.classList.add('hidden');
   }
 
   const venueStop = ov.latches.find(l => l.scope === 'venue' && l.active);
-  document.getElementById('estopBtn').textContent = venueStop ? 'Clear Venue E-Stop' : 'Venue E-Stop';
+  document.getElementById('estopBtn').textContent = venueStop ? t('estopClear') : t('estopTrigger');
 
   drawRadar(ov);
 
   document.getElementById('headsetsBody').innerHTML = ov.headsets.map(h => {
-    const t = h.telemetry || {};
+    const tData = h.telemetry || {};
     const d = h.desired || {};
     const o = h.observed || {};
-    const onlineBadge = h.online ? '<span class="badge ok">online</span>' : '<span class="badge bad">offline</span>';
+    const onlineBadge = h.online
+      ? `<span class="badge ok">${esc(t('online'))}</span>`
+      : `<span class="badge bad">${esc(t('offline'))}</span>`;
     const act = h.registration.status === 'active'
-      ? `<button class="danger" onclick="revoke('${esc(h.registration.deviceId)}')">Revoke</button>`
+      ? `<button class="danger" onclick="revoke('${esc(h.registration.deviceId)}')">${esc(t('revoke'))}</button>`
       : '-';
     return `<tr>
       <td>${esc(h.registration.deviceId)}</td>
-      <td>${esc(h.registration.status)}</td>
+      <td>${esc(tEnum(h.registration.status))}</td>
       <td>${onlineBadge}</td>
-      <td>${esc(t.trackingHealth || '-')}</td>
-      <td>${esc(t.networkHealth || '-')}</td>
-      <td>${t.batteryPercent ?? '-'}%</td>
-      <td>${esc(d.mode || '-')} g${d.generation ?? 0}</td>
-      <td>${esc(o.mode || '-')} g${o.appliedGeneration ?? 0}</td>
+      <td>${esc(tEnum(tData.trackingHealth))}</td>
+      <td>${esc(tEnum(tData.networkHealth))}</td>
+      <td>${tData.batteryPercent ?? '-'}%</td>
+      <td>${esc(tEnum(d.mode))} g${d.generation ?? 0}</td>
+      <td>${esc(tEnum(o.mode))} g${o.appliedGeneration ?? 0}</td>
       <td>${act}</td>
     </tr>`;
   }).join('');
 
-  const zSel = document.getElementById('launchZone');
-  if (!zSel.dataset.loaded || zSel.options.length !== ov.zones.length) {
-    zSel.innerHTML = ov.zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)} (${esc(z.anchorCapability)})</option>`).join('');
-    zSel.dataset.loaded = '1';
-  }
-  const cSel = document.getElementById('launchCart');
-  if (!cSel.dataset.loaded || cSel.options.length !== ov.cartridges.length) {
-    cSel.innerHTML = ov.cartridges.map(c => `<option value="${esc(c.manifestHash)}">${esc(c.title)} (${esc(c.releaseId)})</option>`).join('');
-    cSel.dataset.loaded = '1';
-  }
+  rebuildDropdowns(ov, false);
 
   document.getElementById('sessionsBody').innerHTML = ov.sessions.map(s => {
-    const seats = s.seats.map(x => `#${x.seatIndex}:${x.deviceId}`).join(', ');
+    const seats = s.seats.map(x => `#${x.seatIndex}:${x.deviceId}${x.locale ? '(' + x.locale + ')' : ''}`).join(', ');
+    const zoneCell = s.locale ? `${s.zoneId} [${s.locale}]` : s.zoneId;
     let acts = '';
     if (s.status === 'staging' || s.status === 'ready_barrier') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/start')">Start</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/abort')">Abort</button>`;
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/start')">${esc(t('start'))}</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/abort')">${esc(t('abort'))}</button>`;
     } else if (s.status === 'running') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/pause')">Pause</button> `;
-      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">Swap</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">Close</button>`;
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/pause')">${esc(t('pause'))}</button> `;
+      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">${esc(t('swap'))}</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">${esc(t('close'))}</button>`;
     } else if (s.status === 'paused') {
-      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/resume')">Resume</button> `;
-      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">Swap</button> `;
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'aborted'})">Close</button>`;
+      acts += `<button onclick="post('/api/v1/sessions/${esc(s.sessionId)}/resume')">${esc(t('resume'))}</button> `;
+      acts += `<button onclick="swapPrompt('${esc(s.sessionId)}')">${esc(t('swap'))}</button> `;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'aborted'})">${esc(t('close'))}</button>`;
     } else if (s.status === 'ending') {
-      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">Retry Close</button>`;
+      acts += `<button class="danger" onclick="post('/api/v1/sessions/${esc(s.sessionId)}/close',{outcome:'completed'})">${esc(t('retryClose'))}</button>`;
     }
-    return `<tr><td>${esc(s.sessionId)}</td><td>${esc(s.status)}</td><td>${esc(s.zoneId)}</td><td>${esc(seats)}</td><td>${s.swapHistory.length}</td><td>${acts}</td></tr>`;
+    return `<tr><td>${esc(s.sessionId)}</td><td>${esc(tEnum(s.status))}</td><td>${esc(zoneCell)}</td><td>${esc(seats)}</td><td>${s.swapHistory.length}</td><td>${acts}</td></tr>`;
   }).join('');
 
   document.getElementById('latchesBody').innerHTML = ov.latches.map(l => {
-    const act = l.active ? `<button onclick="clearLatch('${esc(l.latchId)}','${esc(l.scope)}','${esc(l.targetId || '')}')">Clear</button>` : '-';
-    return `<tr><td>${esc(l.latchId)}</td><td>${esc(l.scope)}</td><td>${esc(l.targetId || '*')}</td><td>${l.active ? 'YES' : 'no'}</td><td>${esc(l.reason)}</td><td>${act}</td></tr>`;
+    const act = l.active ? `<button onclick="clearLatch('${esc(l.latchId)}','${esc(l.scope)}','${esc(l.targetId || '')}')">${esc(t('clear'))}</button>` : '-';
+    return `<tr><td>${esc(l.latchId)}</td><td>${esc(tEnum(l.scope))}</td><td>${esc(l.targetId || '*')}</td><td>${esc(l.active ? t('yes') : t('no'))}</td><td>${esc(l.reason)}</td><td>${act}</td></tr>`;
   }).join('');
 
   document.getElementById('closuresBody').innerHTML = ov.closures.map(r =>
-    `<tr><td>${esc(r.recordId)}</td><td>${esc(r.sessionId)}</td><td>${esc(r.outcome)}</td><td>${esc((r.participatingDeviceIds||[]).join(','))}</td><td>${(r.seatSwaps||[]).length}</td><td>${esc(r.startedAt)}</td><td>${esc(r.endedAt)}</td></tr>`
+    `<tr><td>${esc(r.recordId)}</td><td>${esc(r.sessionId)}</td><td>${esc(tEnum(r.outcome))}</td><td>${esc((r.participatingDeviceIds||[]).join(','))}</td><td>${(r.seatSwaps||[]).length}</td><td>${esc(r.startedAt)}</td><td>${esc(r.endedAt)}</td></tr>`
   ).join('');
 }
 
@@ -440,19 +858,19 @@ async function post(path, body = {}) {
 }
 
 async function revoke(id) {
-  if (!confirm('Revoke headset ' + id + '?')) return;
+  if (!confirm(t('confirmRevoke', { id }))) return;
   await post('/api/v1/headsets/' + encodeURIComponent(id) + '/revoke');
 }
 
 async function toggleVenueEstop() {
   const venueStop = lastData && lastData.latches.find(l => l.scope === 'venue' && l.active);
   if (venueStop) {
-    if (!confirm('Clear venue E-Stop?')) return;
+    if (!confirm(t('confirmClearEstop'))) return;
     await post('/api/v1/latches', { latchId: venueStop.latchId, scope: 'venue', active: false, reason: 'operator_clear' });
     return;
   }
-  if (!confirm('TRIGGER VENUE-WIDE EMERGENCY STOP?')) return;
-  if (!confirm('Confirm again: stop ALL active headsets immediately?')) return;
+  if (!confirm(t('confirmEstop1'))) return;
+  if (!confirm(t('confirmEstop2'))) return;
   await post('/api/v1/latches', { latchId: 'venue_estop', scope: 'venue', active: true, reason: 'operator_estop' });
 }
 
@@ -463,36 +881,57 @@ async function clearLatch(id, scope, targetId) {
 }
 
 async function swapPrompt(sid) {
-  const seatIndex = Number(prompt('Seat index to swap:', '0'));
-  const fromDeviceId = prompt('From deviceId:');
-  const toDeviceId = prompt('Replacement deviceId:');
+  const seatIndex = Number(prompt(t('promptSeatIndex'), '0'));
+  const fromDeviceId = prompt(t('promptFromDev'));
+  const toDeviceId = prompt(t('promptToDev'));
   if (!fromDeviceId || !toDeviceId) return;
   await post('/api/v1/sessions/' + encodeURIComponent(sid) + '/swap', { seatIndex, fromDeviceId, toDeviceId, reason: 'operator_swap' });
 }
 
+function parseSeatInput(raw) {
+  return raw.split(',').map(s => s.trim()).filter(Boolean).map((entry, idx) => {
+    const colon = entry.indexOf(':');
+    if (colon >= 0) {
+      const deviceId = entry.slice(0, colon).trim();
+      const seatLocale = entry.slice(colon + 1).trim();
+      const seat = { seatIndex: idx, deviceId };
+      if (seatLocale) seat.locale = seatLocale;
+      return seat;
+    }
+    return { seatIndex: idx, deviceId: entry };
+  });
+}
+
 async function quickLaunch() {
-  const msg = document.getElementById('launchMsg');
-  msg.textContent = '';
+  launchMsgState = null;
+  updateLaunchMsg();
   try {
     const mh = document.getElementById('launchCart').value;
     const zoneId = document.getElementById('launchZone').value;
-    const ids = document.getElementById('launchSeats').value.split(',').map(s => s.trim()).filter(Boolean);
-    const cart = lastData.cartridges.find(c => c.manifestHash === mh);
-    if (!cart || !zoneId || !ids.length) throw new Error('Select zone, cartridge, and device IDs');
+    const sesLocale = document.getElementById('launchLocale').value;
+    const seats = parseSeatInput(document.getElementById('launchSeats').value);
+    const cart = lastData && lastData.cartridges.find(c => c.manifestHash === mh);
+    if (!cart || !zoneId || !seats.length || seats.some(s => !s.deviceId)) {
+      throw new Error(t('launchErrMissing'));
+    }
     const gid = 'gr_' + Date.now();
-    await api('/api/v1/grants', 'POST', { grantId: gid, issuer: 'web_ops', experienceId: cart.experienceId, seatCount: ids.length });
+    await api('/api/v1/grants', 'POST', { grantId: gid, issuer: 'web_ops', experienceId: cart.experienceId, seatCount: seats.length });
     const sid = 'ses_' + Date.now();
-    await api('/api/v1/sessions', 'POST', {
-      sessionId: sid, grantIds: [gid], zoneId, manifestHash: mh,
-      seats: ids.map((d, i) => ({ seatIndex: i, deviceId: d })),
-    });
-    msg.textContent = 'Launched ' + sid;
+    const payload = {
+      sessionId: sid, grantIds: [gid], zoneId, manifestHash: mh, seats,
+    };
+    if (sesLocale) payload.locale = sesLocale;
+    await api('/api/v1/sessions', 'POST', payload);
+    launchMsgState = { key: 'launchedMsg', params: { id: sid } };
+    updateLaunchMsg();
     await refresh();
   } catch (e) {
-    msg.textContent = 'Error: ' + e.message;
+    launchMsgState = { key: 'errorPrefix', params: { msg: e.message } };
+    updateLaunchMsg();
   }
 }
 
+applyStaticI18n();
 refresh();
 setInterval(refresh, 500);
 </script>

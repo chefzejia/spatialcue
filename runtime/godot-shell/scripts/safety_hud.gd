@@ -1,5 +1,7 @@
 extends Node3D
 
+const I18nScript := preload("res://scripts/i18n.gd")
+
 var _boundary_mesh: MeshInstance3D
 var _boundary_mat: StandardMaterial3D
 var _peers_root: Node3D
@@ -9,7 +11,9 @@ var _banner_label: Label
 var _estop_overlay: ColorRect
 var _estop_label: Label
 
+var _locale: String = "en"
 var _estop_active: bool = false
+var _estop_reason: String = ""
 var _proximity_risk: String = "none"
 var _boundary_status: String = "ok"
 
@@ -76,6 +80,7 @@ func _build_canvas_overlay() -> void:
 	_banner_label.anchor_bottom = 1.0
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner_label.add_theme_font_override("font", I18nScript.get_cjk_font())
 	_banner_label.add_theme_font_size_override("font_size", 18)
 	_banner.add_child(_banner_label)
 
@@ -91,17 +96,32 @@ func _build_canvas_overlay() -> void:
 	_estop_label.anchor_bottom = 1.0
 	_estop_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_estop_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_estop_label.add_theme_font_override("font", I18nScript.get_cjk_font())
 	_estop_label.add_theme_font_size_override("font_size", 32)
-	_estop_label.text = "EMERGENCY STOP ACTIVE\nPlease remain still and wait for staff."
+	_estop_label.text = I18nScript.t(_locale, "estop_banner")
 	_estop_overlay.add_child(_estop_label)
 
+func set_locale(loc: String) -> void:
+	_locale = I18nScript.normalize_locale(loc)
+	if _estop_label != null and _estop_active:
+		_refresh_estop_text()
+	_refresh_banner()
+	print("[safety_hud] locale=%s" % _locale)
+
+func _refresh_estop_text() -> void:
+	if _estop_reason != "":
+		_estop_label.text = I18nScript.t(_locale, "estop_banner_reason", [_estop_reason])
+	else:
+		_estop_label.text = I18nScript.t(_locale, "estop_banner")
+
 func set_emergency_stop(active: bool, reason: String = "") -> void:
-	if _estop_active == active:
+	if _estop_active == active and _estop_reason == reason:
 		return
 	_estop_active = active
+	_estop_reason = reason if active else ""
 	_estop_overlay.visible = active
-	if active and reason != "":
-		_estop_label.text = "EMERGENCY STOP ACTIVE (%s)\nPlease remain still and wait for staff." % reason
+	if active:
+		_refresh_estop_text()
 	print("[safety_hud] safety_overlay=%s reason=%s" % [str(active), reason])
 	_refresh_banner()
 
@@ -165,7 +185,8 @@ func _make_ghost_avatar(pid: String, st: String, head_pos: Vector3) -> Node3D:
 	root.add_child(body)
 
 	var lbl := Label3D.new()
-	lbl.text = "%s (%s)" % [pid, st]
+	lbl.font = I18nScript.get_cjk_font()
+	lbl.text = "%s (%s)" % [pid, I18nScript.label_enum(_locale, st)]
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 32
 	lbl.modulate = Color(1, 1, 1, 0.95)
@@ -174,24 +195,26 @@ func _make_ghost_avatar(pid: String, st: String, head_pos: Vector3) -> Node3D:
 	return root
 
 func _refresh_banner() -> void:
+	if _banner == null or _banner_label == null:
+		return
 	if _estop_active:
 		_banner.visible = false
 		return
 	if _proximity_risk == "critical":
 		_banner.visible = true
 		_banner.color = Color(0.75, 0.12, 0.12, 0.90)
-		_banner_label.text = "CRITICAL COLLISION STOP — Peer too close (<0.9m)"
+		_banner_label.text = I18nScript.t(_locale, "banner_critical")
 	elif _boundary_status == "out_of_bounds":
 		_banner.visible = true
 		_banner.color = Color(0.75, 0.12, 0.12, 0.90)
-		_banner_label.text = "OUT OF BOUNDS — Step back into play zone"
+		_banner_label.text = I18nScript.t(_locale, "banner_oob")
 	elif _proximity_risk == "warning":
 		_banner.visible = true
 		_banner.color = Color(0.78, 0.45, 0.05, 0.88)
-		_banner_label.text = "PROXIMITY WARNING — Nearby peer detected"
+		_banner_label.text = I18nScript.t(_locale, "banner_warning")
 	elif _boundary_status == "near_wall":
 		_banner.visible = true
 		_banner.color = Color(0.78, 0.45, 0.05, 0.88)
-		_banner_label.text = "NEAR BOUNDARY WALL"
+		_banner_label.text = I18nScript.t(_locale, "banner_near_wall")
 	else:
 		_banner.visible = false

@@ -1,5 +1,7 @@
 extends Node
 
+const I18nScript := preload("res://scripts/i18n.gd")
+
 const CLEAN_RECYCLE_EXIT_CODE := 42
 const POLL_INTERVAL_SEC := 0.25
 
@@ -51,6 +53,8 @@ var device_id: String = ""
 var runtime_kind: String = "godot-openxr"
 var runtime_version: String = "abi-1"
 var tracking_map_id: String = ""
+var default_locale: String = "en"
+var active_locale: String = "en"
 var auto_play: bool = false
 var auto_exit_after_complete: bool = false
 
@@ -84,6 +88,8 @@ func configure(opts: Dictionary, p_cas: Node, p_rig: Node, p_safety: Node, p_lob
 	runtime_kind = str(opts.get("runtime_kind", "godot-openxr"))
 	runtime_version = str(opts.get("runtime_version", "abi-1"))
 	tracking_map_id = str(opts.get("tracking_map_id", "")) if str(opts.get("anchor_mode", "local_stage")) == "shared_venue_origin" else ""
+	default_locale = I18nScript.normalize_locale(str(opts.get("default_locale", "")))
+	active_locale = default_locale
 	auto_play = bool(opts.get("auto_play", false))
 	auto_exit_after_complete = bool(opts.get("auto_exit_after_complete", false))
 
@@ -99,9 +105,17 @@ func configure(opts: Dictionary, p_cas: Node, p_rig: Node, p_safety: Node, p_lob
 	applied_host_epoch = 0
 	applied_generation = 0
 	mode = "idle"
-	print("[agent] cold boot idle epoch=0 gen=0 bootId=%s device=%s lru=%d autoPlay=%s" % [
-		boot_id, device_id, cas_store.completed_lru.size(), str(auto_play),
+	print("[agent] cold boot idle epoch=0 gen=0 bootId=%s device=%s locale=%s lru=%d autoPlay=%s" % [
+		boot_id, device_id, active_locale, cas_store.completed_lru.size(), str(auto_play),
 	])
+
+func _apply_locale(loc: String) -> void:
+	var norm: String = I18nScript.normalize_locale(loc)
+	active_locale = norm
+	if lobby_ui != null:
+		lobby_ui.set_locale(norm)
+	if safety_hud != null:
+		safety_hud.set_locale(norm)
 
 func on_proximity_updated(risk: String, peers: Array) -> void:
 	last_proximity_risk = risk
@@ -236,6 +250,7 @@ func _apply_desired(d: Dictionary) -> void:
 			cartridge_rt.stop_and_clear()
 		if lobby_ui != null:
 			lobby_ui.set_lobby_visible(true)
+		_apply_locale(default_locale)
 		applied_host_epoch = d_epoch
 		applied_generation = d_gen
 		active_session_id = ""
@@ -245,10 +260,15 @@ func _apply_desired(d: Dictionary) -> void:
 		await _report_observed()
 		return
 
-	var sid := str(d.get("sessionId", ""))
-	var mh := str(d.get("manifestHash", ""))
-	var ttl_ms := int(d.get("leaseDurationMs", 30000))
-	var seat_index := int(d.get("seatIndex", 0))
+	var sid: String = str(d.get("sessionId", ""))
+	var mh: String = str(d.get("manifestHash", ""))
+	var ttl_ms: int = int(d.get("leaseDurationMs", 30000))
+	var seat_index: int = int(d.get("seatIndex", 0))
+	var d_loc: String = str(d.get("locale", ""))
+	var target_loc: String = d_loc if d_loc != "" else default_locale
+	if target_loc != active_locale:
+		_apply_locale(target_loc)
+	print("[agent] apply locale=%s session=%s seat=%d" % [active_locale, sid, seat_index])
 
 	if cas_store.has_completed(sid):
 		print("[agent] ignoring already-completed session %s" % sid)
@@ -327,6 +347,7 @@ func _ensure_cartridge_staged(sid: String, mh: String, seat_index: int) -> bool:
 		"sessionId": sid,
 		"seatIndex": seat_index,
 		"manifestHash": mh,
+		"locale": active_locale,
 		"autoPlay": auto_play,
 		"deviceId": device_id,
 		"complete": Callable(self, "_on_cartridge_completed").bind(sid),

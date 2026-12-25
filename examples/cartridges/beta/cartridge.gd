@@ -31,12 +31,13 @@ func on_stage(p_ctx: Dictionary) -> bool:
 			return false
 		_switch_nodes.append(sw)
 		set_mesh_emission(sw, Color(0.96, 0.52, 0.08), 0.7)
-		register_interactable(sw, "switch_" + label.to_lower(), "[Click/F] Press Switch " + label, Callable(self, "_press_switch").bind(i), 0.42)
+		var prompt: String = ("[点击/F] 按下开关 %s" % label) if is_zh() else ("[Click/F] Press Switch " + label)
+		register_interactable(sw, "switch_" + label.to_lower(), prompt, Callable(self, "_press_switch").bind(i), 0.42)
 	_gate_node = scene.find_child("SlidingGate", true, false) as Node3D
 	if _gate_node != null:
 		_gate_base_y = _gate_node.position.y
-	hud_status = "Switches: 0/2 — Press both switches to open the gate"
-	print("[cartridge:beta] staged glb children=%d switches=%d" % [scene.get_child_count(), _switch_nodes.size()])
+	_sync_hud()
+	print("[cartridge:beta] staged glb children=%d switches=%d locale=%s" % [scene.get_child_count(), _switch_nodes.size(), str(p_ctx.get("locale", "en"))])
 	return true
 
 func on_start(_p_room_api) -> void:
@@ -92,7 +93,10 @@ func on_room_snapshot(snap: Dictionary) -> void:
 
 func _sync_hud() -> void:
 	var count := (1 if _pressed[0] else 0) + (1 if _pressed[1] else 0)
-	hud_status = "Switches: %d/2 — %s" % [count, "GATE OPENING!" if _door_open else "Press both switches"]
+	if is_zh():
+		hud_status = "开关：%d/2 — %s" % [count, "闸门正在开启！" if _door_open else "请按下两个开关"]
+	else:
+		hud_status = "Switches: %d/2 — %s" % [count, "GATE OPENING!" if _door_open else "Press both switches"]
 
 func on_tick(dt: float) -> void:
 	if not _active or _completed:

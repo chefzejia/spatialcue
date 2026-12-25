@@ -204,3 +204,70 @@ func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
 		t.Fatalf("expected non-nil livePoses in overview, err=%v", err)
 	}
 }
+
+func TestDesiredStateLocaleInheritanceAndClear(t *testing.T) {
+	o, l, _, _, clock := setupTestOrch(t)
+	if err := l.UpsertZone(core.SpaceZone{
+		ZoneID: "z_hall", Label: "Hall", WidthM: 10, DepthM: 10,
+		AnchorCapability: "shared_venue_origin", TrackingMapID: "map_1", MaxConcurrentHeadsets: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := core.ExperienceCartridge{
+		ExperienceID: "exp_l", ReleaseID: "rel_l", Title: "Demo",
+		SupportedLocales: []string{"zh-CN", "en"},
+		LocalizedTitles:  map[string]string{"zh-CN": "示例", "en": "Demo"},
+		Runtime:          core.RuntimeTarget{RuntimeKind: "rt", RuntimeVersion: "abi-1"},
+		Entrypoint:       "main.pck", InteractionModel: "interactive", NominalDurationSeconds: 180,
+		SpaceRequirement: core.SpaceRequirement{MinWidthM: 2, MinDepthM: 2, AnchorRequirement: "shared_venue_origin", MinPlayers: 1, MaxPlayers: 2},
+		Assets:           []core.ContentBlob{{Path: "main.pck", SHA256: "sha256:" + strings.Repeat("a", 64), Bytes: 10}},
+	}
+	c.ManifestHash, _ = core.ComputeManifestHash(c)
+	if err := l.RegisterCartridge(c, 1024); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{"hd_1", "1"}, {"hd_2", "2"}} {
+		if _, err := o.EnrollHeadset(core.HeadsetRegistration{
+			DeviceID: pair[0], HardwareProfile: "gen1", CredentialFingerprint: "sha256:" + strings.Repeat(pair[1], 64),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.RecordTelemetry(core.DeviceTelemetry{
+			DeviceID: pair[0], BootID: "b1", UptimeMs: 1000,
+			InstalledRuntimes: []core.InstalledRuntime{{RuntimeKind: "rt", RuntimeVersion: "abi-1"}},
+			BatteryPercent: 90, FreeStorageBytes: 1000000, TrackingMapID: "map_1",
+			TrackingHealth: "ready", NetworkHealth: "ok", CachedManifestHashes: []string{c.ManifestHash},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp := clock.Add(time.Hour).Format(time.RFC3339)
+	if _, _, err := l.IssueGrant(core.AccessGrant{GrantID: "gr_l", Issuer: "pos", ExperienceID: "exp_l", SeatCount: 2, ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.LaunchSession(ledger.SessionCreateRequest{
+		SessionID: "ses_l", GrantIDs: []string{"gr_l"}, ZoneID: "z_hall", ManifestHash: c.ManifestHash,
+		Locale: "en",
+		Seats: []core.SeatAssignment{
+			{SeatIndex: 0, DeviceID: "hd_1", Locale: "zh-CN"},
+			{SeatIndex: 1, DeviceID: "hd_2"},
+		},
+	}); err != nil {
+		t.Fatalf("LaunchSession locale: %v", err)
+	}
+	d1, err := o.DesiredStateFor("hd_1")
+	if err != nil || d1.Locale != "zh-CN" {
+		t.Fatalf("seat 0 override failed: %+v err=%v", d1, err)
+	}
+	d2, err := o.DesiredStateFor("hd_2")
+	if err != nil || d2.Locale != "en" {
+		t.Fatalf("seat 1 inheritance failed: %+v err=%v", d2, err)
+	}
+	if err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_l", Scope: "venue", Active: true, Reason: "estop"}); err != nil {
+		t.Fatal(err)
+	}
+	dStop, _ := o.DesiredStateFor("hd_1")
+	if dStop.Mode != "emergency_stop" || dStop.Locale != "" {
+		t.Fatalf("emergency_stop must clear desired locale: %+v", dStop)
+	}
+}

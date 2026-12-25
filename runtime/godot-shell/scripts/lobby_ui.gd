@@ -1,5 +1,8 @@
 extends Node3D
 
+const I18nScript := preload("res://scripts/i18n.gd")
+
+var _locale: String = "en"
 var _pedestal_root: Node3D
 var _status_label3d: Label3D
 var _hud_layer: CanvasLayer
@@ -95,7 +98,8 @@ func _build_pedestal() -> void:
 	_pedestal_root.add_child(ped)
 
 	_status_label3d = Label3D.new()
-	_status_label3d.text = "SpatialCue Ready\nWaiting for operator..."
+	_status_label3d.font = I18nScript.get_cjk_font()
+	_status_label3d.text = "SpatialCue"
 	_status_label3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_status_label3d.font_size = 44
 	_status_label3d.position = Vector3(0.0, 1.6, 0.0)
@@ -108,6 +112,7 @@ func _build_hud() -> void:
 
 	_hud_label = Label.new()
 	_hud_label.position = Vector2(14, 52)
+	_hud_label.add_theme_font_override("font", I18nScript.get_cjk_font())
 	_hud_label.add_theme_font_size_override("font_size", 14)
 	_hud_label.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0, 0.95))
 	_hud_layer.add_child(_hud_label)
@@ -134,22 +139,28 @@ func _build_hud() -> void:
 	_prompt_label.offset_right = 220
 	_prompt_label.offset_bottom = 52
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_label.add_theme_font_override("font", I18nScript.get_cjk_font())
 	_prompt_label.add_theme_font_size_override("font_size", 16)
 	_prompt_label.add_theme_color_override("font_color", Color(0.98, 0.86, 0.35, 1.0))
 	_hud_layer.add_child(_prompt_label)
+
+func set_locale(loc: String) -> void:
+	_locale = I18nScript.normalize_locale(loc)
 
 func set_lobby_visible(show_lobby: bool) -> void:
 	if _pedestal_root != null:
 		_pedestal_root.visible = show_lobby
 
 func update_status(device_id: String, mode: String, risk: String, session_id: String, prompt: String, extra_hud: String = "") -> void:
+	var mode_label: String = I18nScript.label_enum(_locale, mode)
+	var risk_label: String = I18nScript.label_enum(_locale, risk)
 	if _status_label3d != null:
-		_status_label3d.text = "%s\nMode: %s | Risk: %s" % [device_id, mode, risk]
+		_status_label3d.text = I18nScript.t(_locale, "lobby_pedestal", [device_id, mode_label, risk_label])
 	if _hud_label != null:
-		var lines := [
-			"Device: %s  |  Mode: %s  |  Session: %s  |  Safety: %s" % [device_id, mode, session_id if session_id != "" else "-", risk],
-			"Controls: WASD/Arrows move · Click-look or Q/E turn · Click/F/Space interact · ESC free cursor",
-		]
+		var lines: PackedStringArray = PackedStringArray([
+			I18nScript.t(_locale, "lobby_hud", [device_id, mode_label, session_id if session_id != "" else "-", risk_label]),
+			I18nScript.t(_locale, "lobby_controls"),
+		])
 		if extra_hud != "":
 			lines.append(extra_hud)
 		_hud_label.text = "\n".join(lines)
