@@ -77,6 +77,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/overview", s.requireOperator(s.handleOverview))
 	s.mux.HandleFunc("POST /api/v1/zones", s.requireOperator(s.handleUpsertZone))
 	s.mux.HandleFunc("POST /api/v1/cartridges/register", s.requireOperator(s.handleRegisterCartridge))
+	s.mux.HandleFunc("GET /api/v1/cartridges/{hash}", s.requireOperatorOrDevice(s.handleGetCartridge))
 	s.mux.HandleFunc("POST /api/v1/headsets/enroll", s.requireOperator(s.handleEnrollHeadset))
 	s.mux.HandleFunc("POST /api/v1/headsets/{id}/revoke", s.requireOperator(s.handleRevokeHeadset))
 	s.mux.HandleFunc("POST /api/v1/grants", s.requireOperator(s.handleIssueGrant))
@@ -268,6 +269,23 @@ func (s *Server) handleRegisterCartridge(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleGetCartridge(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.PathValue("hash"))
+	if hex64RE.MatchString(raw) {
+		raw = "sha256:" + raw
+	}
+	if !core.IsSHA256(raw) {
+		writeErr(w, http.StatusBadRequest, "invalid cartridge manifestHash")
+		return
+	}
+	c, err := s.cfg.Ledger.GetCartridge(raw)
+	if err != nil {
+		writeMappedErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (s *Server) handleEnrollHeadset(w http.ResponseWriter, r *http.Request) {

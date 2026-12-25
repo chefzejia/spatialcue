@@ -148,6 +148,23 @@ func TestAPIEndToEndAuthCASRangeAndRoom(t *testing.T) {
 
 	devHdr := map[string]string{"X-Device-Id": "hd1", "X-Device-Fingerprint": fp}
 
+	// Cartridge manifest endpoint: unauthenticated 401, active device 200 (full and raw hex).
+	res = doJSON("GET", "/api/v1/cartridges/"+cart.ManifestHash, nil, nil)
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauth cartridge get, got %d", res.StatusCode)
+	}
+	rawCartHex := strings.TrimPrefix(cart.ManifestHash, "sha256:")
+	for _, id := range []string{cart.ManifestHash, rawCartHex} {
+		res = doJSON("GET", "/api/v1/cartridges/"+id, nil, devHdr)
+		var got core.ExperienceCartridge
+		err := json.NewDecoder(res.Body).Decode(&got)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || err != nil || got.ManifestHash != cart.ManifestHash {
+			t.Fatalf("device get cartridge %s failed: status=%d err=%v got=%+v", id, res.StatusCode, err, got)
+		}
+	}
+
 	// CAS Range request returns 206 Partial Content.
 	req, _ := http.NewRequest("GET", ts.URL+"/cas/sha256/"+blobHex, nil)
 	req.Header.Set("X-Device-Id", "hd1")
@@ -220,6 +237,11 @@ func TestAPIEndToEndAuthCASRangeAndRoom(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after revoke, got %d", res.StatusCode)
+	}
+	res = doJSON("GET", "/api/v1/cartridges/"+cart.ManifestHash, nil, devHdr)
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 cartridge get after revoke, got %d", res.StatusCode)
 	}
 
 	// Close session and confirm overview returns closure record.

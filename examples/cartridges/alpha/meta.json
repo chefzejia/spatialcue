@@ -1,0 +1,19 @@
+{
+  "experienceId": "exp_beacon",
+  "releaseId": "rel_alpha",
+  "title": "Beacon Alpha",
+  "runtime": {
+    "runtimeKind": "godot-openxr",
+    "runtimeVersion": "abi-1"
+  },
+  "entrypoint": "cartridge.pck",
+  "interactionModel": "interactive",
+  "nominalDurationSeconds": 30,
+  "spaceRequirement": {
+    "minWidthM": 2.0,
+    "minDepthM": 2.0,
+    "anchorRequirement": "local_stage",
+    "minPlayers": 1,
+    "maxPlayers": 2
+  }
+}
