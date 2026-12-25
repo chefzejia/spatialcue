@@ -43,6 +43,7 @@ type Overview struct {
 	Sessions      []core.ShowSession         `json:"sessions"`
 	Latches       []core.SafetyLatch         `json:"latches"`
 	Closures      []core.ClosureRecord       `json:"closures"`
+	LivePoses     []rtplane.LivePeerView     `json:"livePoses"`
 }
 
 // Orchestrator coordinates durable Ledger truth, monotonic-clock telemetry, safety revocation,
@@ -233,7 +234,7 @@ func (o *Orchestrator) LaunchSession(req ledger.SessionCreateRequest) (core.Show
 	if zone.WidthM < sr.MinWidthM || zone.DepthM < sr.MinDepthM {
 		return core.ShowSession{}, fmt.Errorf("%w: zone %s (%.1fx%.1fm) smaller than cartridge minimum (%.1fx%.1fm)", ErrPrecondition, zone.ZoneID, zone.WidthM, zone.DepthM, sr.MinWidthM, sr.MinDepthM)
 	}
-	if zone.AnchorCapability != sr.AnchorRequirement {
+	if sr.AnchorRequirement == "shared_venue_origin" && zone.AnchorCapability != "shared_venue_origin" {
 		return core.ShowSession{}, fmt.Errorf("%w: zone anchor %s != cartridge requirement %s", ErrPrecondition, zone.AnchorCapability, sr.AnchorRequirement)
 	}
 	if len(req.Seats) < sr.MinPlayers || len(req.Seats) > sr.MaxPlayers || len(req.Seats) > zone.MaxConcurrentHeadsets {
@@ -685,6 +686,11 @@ func (o *Orchestrator) BuildOverview() (Overview, error) {
 		}
 	}
 
+	livePoses := []rtplane.LivePeerView{}
+	if o.safety != nil {
+		livePoses = o.safety.LivePoses()
+	}
+
 	return Overview{
 		HostEpoch:     o.ledger.HostEpoch(),
 		CircuitOpen:   open,
@@ -696,5 +702,6 @@ func (o *Orchestrator) BuildOverview() (Overview, error) {
 		Sessions:      sessions,
 		Latches:       latches,
 		Closures:      closures,
+		LivePoses:     livePoses,
 	}, nil
 }

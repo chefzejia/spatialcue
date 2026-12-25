@@ -171,4 +171,36 @@ func TestOrchestratorFailClosedRenewalCompletionAndRevoke(t *testing.T) {
 	if o.VerifyDeviceCredential("hd_2", fp2) {
 		t.Fatal("revoked hd_2 must fail credential check immediately")
 	}
+
+	// Verify local_stage cartridge can launch inside a shared_venue_origin hall.
+	localCart := core.ExperienceCartridge{
+		ExperienceID: "exp_local", ReleaseID: "rel_local", Title: "Local Demo",
+		Runtime: core.RuntimeTarget{RuntimeKind: "rt", RuntimeVersion: "abi-1"},
+		Entrypoint: "main.pck", InteractionModel: "interactive", NominalDurationSeconds: 60,
+		SpaceRequirement: core.SpaceRequirement{MinWidthM: 2, MinDepthM: 2, AnchorRequirement: "local_stage", MinPlayers: 1, MaxPlayers: 1},
+		Assets: []core.ContentBlob{{Path: "main.pck", SHA256: "sha256:" + strings.Repeat("b", 64), Bytes: 10}},
+	}
+	localCart.ManifestHash, _ = core.ComputeManifestHash(localCart)
+	if err := l.RegisterCartridge(localCart, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.UpsertSafetyLatch(core.SafetyLatch{LatchID: "lat_v", Scope: "venue", Active: false, Reason: "clear"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.IssueGrant(core.AccessGrant{GrantID: "gr_local", Issuer: "pos", ExperienceID: "exp_local", SeatCount: 1, ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.RecordTelemetry(tel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.LaunchSession(ledger.SessionCreateRequest{
+		SessionID: "ses_local_in_shared", GrantIDs: []string{"gr_local"}, ZoneID: "z_hall",
+		ManifestHash: localCart.ManifestHash, Seats: []core.SeatAssignment{{SeatIndex: 0, DeviceID: "hd_1"}},
+	}); err != nil {
+		t.Fatalf("expected local_stage cartridge allowed in shared_venue_origin hall, got %v", err)
+	}
+	ov, err := o.BuildOverview()
+	if err != nil || ov.LivePoses == nil {
+		t.Fatalf("expected non-nil livePoses in overview, err=%v", err)
+	}
 }

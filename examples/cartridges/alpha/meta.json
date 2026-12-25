@@ -1,19 +1,19 @@
 {
   "experienceId": "exp_beacon",
   "releaseId": "rel_alpha",
-  "title": "Beacon Alpha",
+  "title": "Beacon Arena Alpha",
   "runtime": {
     "runtimeKind": "godot-openxr",
     "runtimeVersion": "abi-1"
   },
   "entrypoint": "cartridge.pck",
   "interactionModel": "interactive",
-  "nominalDurationSeconds": 30,
+  "nominalDurationSeconds": 60,
   "spaceRequirement": {
-    "minWidthM": 2.0,
-    "minDepthM": 2.0,
-    "anchorRequirement": "local_stage",
+    "minWidthM": 3.0,
+    "minDepthM": 3.0,
+    "anchorRequirement": "shared_venue_origin",
     "minPlayers": 1,
-    "maxPlayers": 2
+    "maxPlayers": 4
   }
 }

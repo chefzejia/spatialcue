@@ -300,6 +300,48 @@ func (s *SafetyServer) HandlePacket(pkt []byte, remote *net.UDPAddr) ([]byte, *n
 	return encoded, remote, true
 }
 
+// LivePeerView is an ephemeral read-only snapshot of a headset's latest UDP pose for ops radar views.
+type LivePeerView struct {
+	DeviceID       string          `json:"deviceId"`
+	AnchorMode     string          `json:"anchorMode"`
+	TrackingMapID  string          `json:"trackingMapId,omitempty"`
+	PositionM      core.Position3M `json:"positionM"`
+	HeadingDeg     float64         `json:"headingDeg"`
+	TrackingState  string          `json:"trackingState"`
+	BoundaryStatus string          `json:"boundaryStatus"`
+	Stale          bool            `json:"stale"`
+	AgeMs          int64           `json:"ageMs"`
+}
+
+// LivePoses returns a sorted in-memory snapshot of all active UDP headset poses (never persisted).
+func (s *SafetyServer) LivePoses() []LivePeerView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := s.now()
+	out := make([]LivePeerView, 0, len(s.peers))
+	for _, p := range s.peers {
+		age := now.Sub(p.hostReceivedAt)
+		if age < 0 {
+			age = 0
+		}
+		out = append(out, LivePeerView{
+			DeviceID:       p.deviceID,
+			AnchorMode:     p.pose.AnchorMode,
+			TrackingMapID:  p.pose.TrackingMapID,
+			PositionM:      p.pose.PositionM,
+			HeadingDeg:     p.pose.HeadingDeg,
+			TrackingState:  p.pose.TrackingState,
+			BoundaryStatus: p.pose.BoundaryStatus,
+			Stale:          age > stalePeerAfter,
+			AgeMs:          age.Milliseconds(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].DeviceID < out[j].DeviceID
+	})
+	return out
+}
+
 // EntityOwnership tracks versioned CAS ownership for a shared interactive object.
 type EntityOwnership struct {
 	Version   uint64 `json:"version"`

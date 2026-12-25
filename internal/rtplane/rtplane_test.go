@@ -90,6 +90,16 @@ func TestSafetyGridMapIsolationStreamEpochStaleAndRevocation(t *testing.T) {
 
 	// Advance clock > 1000ms without B sending updates -> B marked stale -> warning for A.
 	clock = clock.Add(1500 * time.Millisecond)
+	live := srv.LivePoses()
+	foundStaleB := false
+	for _, lv := range live {
+		if lv.DeviceID == "hd_b" && lv.Stale && lv.AgeMs >= 1500 {
+			foundStaleB = true
+		}
+	}
+	if !foundStaleB {
+		t.Fatalf("expected hd_b marked stale in LivePoses(), got %+v", live)
+	}
 	prox2, ok := send(core.DevicePoseFrame{
 		DeviceID: "hd_a", StreamEpoch: 1, AnchorMode: "shared_venue_origin", TrackingMapID: "map_hall",
 		Seq: 2, UptimeMs: 1600, PositionM: core.Position3M{X: 0, Y: 1.6, Z: 0}, HeadingDeg: 0,

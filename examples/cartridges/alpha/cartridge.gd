@@ -1,66 +1,104 @@
-extends Node3D
+extends "res://scripts/cartridge_base.gd"
 
 const GLB_RES_PATH := "res://cartridges/exp_beacon/rel_alpha/stage.glb"
 
-var _ctx: Dictionary = {}
-var _room_api = null
+var _cores: Array[Node3D] = []
+var _lit: Array[bool] = [false, false, false]
+var _base_y: Array[float] = [1.2, 1.2, 1.2]
 var _active: bool = false
-var _interaction_done: bool = false
-var _completed: bool = false
+var _auto_play: bool = false
 var _elapsed: float = 0.0
-var _beacon_node: Node3D = null
+var _auto_step: int = 0
+var _all_lit_timer: float = 0.0
+var _completed: bool = false
+var _seat_index: int = 0
 
-func on_stage(ctx: Dictionary) -> bool:
-	_ctx = ctx
-	if not FileAccess.file_exists(GLB_RES_PATH):
-		push_error("[cartridge:alpha] missing " + GLB_RES_PATH)
-		return false
-	var raw := FileAccess.get_file_as_bytes(GLB_RES_PATH)
-	if raw.is_empty():
-		push_error("[cartridge:alpha] empty glb buffer")
-		return false
-	var gltf := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := gltf.append_from_buffer(raw, "", state)
-	if err != OK:
-		push_error("[cartridge:alpha] GLTF parse failed: %d" % err)
-		return false
-	var scene := gltf.generate_scene(state)
+func on_stage(p_ctx: Dictionary) -> bool:
+	_auto_play = bool(p_ctx.get("autoPlay", false))
+	_seat_index = int(p_ctx.get("seatIndex", 0))
+	var scene := load_bundled_glb(GLB_RES_PATH)
 	if scene == null:
-		push_error("[cartridge:alpha] GLTF generate_scene returned null")
 		return false
-	_beacon_node = scene
-	add_child(scene)
-	print("[cartridge:alpha] staged glb children=%d bytes=%d" % [scene.get_child_count(), raw.size()])
+	_cores.clear()
+	for i in range(3):
+		var core := scene.find_child("Core_%d" % i, true, false) as Node3D
+		if core == null:
+			push_error("[cartridge:alpha] missing Core_%d in GLB" % i)
+			return false
+		_cores.append(core)
+		_base_y[i] = core.position.y
+		set_mesh_emission(core, Color(0.25, 0.35, 0.45), 0.25)
+		register_interactable(core, "beacon_%d" % i, "[Click/F] Activate Beacon %d" % (i + 1), Callable(self, "_activate_beacon").bind(i), 0.42)
+	hud_status = "Beacons: 0/3 — Aim and press Click/F/Space to activate"
+	print("[cartridge:alpha] staged glb children=%d cores=%d" % [scene.get_child_count(), _cores.size()])
 	return true
 
-func on_start(room_api) -> void:
-	_room_api = room_api
+func on_start(_p_room_api) -> void:
 	_active = true
-	_interaction_done = false
-	_completed = false
 	_elapsed = 0.0
-	_run_interaction()
+	_auto_step = 0
+	_all_lit_timer = 0.0
+	_completed = false
 
-func _run_interaction() -> void:
-	if _room_api != null:
-		var cas_res: Dictionary = await _room_api.claim_entity("beacon_core", 0)
-		print("[cartridge:alpha] claim beacon_core -> %s" % JSON.stringify(cas_res))
-		var kv_res: Dictionary = await _room_api.set_kv("score", "100")
-		print("[cartridge:alpha] set_kv score=100 -> %s" % JSON.stringify(kv_res))
-	_interaction_done = true
+func _activate_beacon(idx: int) -> void:
+	if not _active or _completed or _lit[idx]:
+		return
+	_lit[idx] = true
+	set_mesh_emission(_cores[idx], Color(0.14, 0.85, 1.0), 3.0)
+	_sync_hud()
+	if room_api != null:
+		var key := "beacon_%d" % idx
+		var cas_res: Dictionary = await room_api.claim_entity(key, 0)
+		print("[cartridge:alpha] claim %s -> %s" % [key, JSON.stringify(cas_res)])
+		var kv_res: Dictionary = await room_api.set_kv(key, "lit")
+		print("[cartridge:alpha] set_kv %s=lit -> %s" % [key, JSON.stringify(kv_res)])
+
+func on_room_snapshot(snap: Dictionary) -> void:
+	var kv: Dictionary = snap.get("kv", {})
+	for i in range(3):
+		var key := "beacon_%d" % i
+		if kv.has(key):
+			var val := Marshalls.base64_to_utf8(str(kv[key].get("value", "")))
+			if val == "lit" and not _lit[i]:
+				_lit[i] = true
+				set_mesh_emission(_cores[i], Color(0.14, 0.85, 1.0), 3.0)
+	_sync_hud()
+
+func _sync_hud() -> void:
+	var count := 0
+	for flag in _lit:
+		if flag:
+			count += 1
+	hud_status = "Beacons: %d/3 — %s" % [count, "ALL ACTIVATED!" if count == 3 else "Aim & press Click/F/Space"]
 
 func on_tick(dt: float) -> void:
 	if not _active or _completed:
 		return
 	_elapsed += dt
-	if _beacon_node != null:
-		_beacon_node.rotate_y(dt * 0.8)
-	if _interaction_done and _elapsed >= 1.2:
-		_completed = true
-		if _ctx.has("complete") and _ctx["complete"] is Callable:
-			_ctx["complete"].call()
+	for i in range(_cores.size()):
+		if _lit[i]:
+			_cores[i].rotate_y(dt * 1.8)
+			_cores[i].position.y = _base_y[i] + 0.18 + sin(_elapsed * 3.0 + float(i)) * 0.06
+		else:
+			_cores[i].rotate_y(dt * 0.4)
+
+	if _auto_play:
+		if _seat_index == 0 and _auto_step < 2 and _elapsed >= 0.4 + float(_auto_step) * 0.35:
+			trigger_interactable("beacon_%d" % _auto_step)
+			_auto_step += 1
+		elif _seat_index != 0 and _auto_step == 0 and _elapsed >= 0.6:
+			trigger_interactable("beacon_2")
+			_auto_step = 1
+		elif _seat_index == 0 and _auto_step == 2 and _elapsed >= 1.5 and not _lit[2]:
+			trigger_interactable("beacon_2")
+			_auto_step = 3
+
+	var all_lit := _lit[0] and _lit[1] and _lit[2]
+	if all_lit:
+		_all_lit_timer += dt
+		if _all_lit_timer >= 0.5:
+			_completed = true
+			complete_session()
 
 func on_stop() -> void:
 	_active = false
-	_room_api = null
