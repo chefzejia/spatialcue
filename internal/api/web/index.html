@@ -204,26 +204,49 @@ function drawRadar(ov) {
   ctx.strokeStyle = '#334155';
   ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
 
+  function drawLabel(text, x, y, align, color, font) {
+    ctx.font = font;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width;
+    const padX = 4;
+    const h = 16;
+    let bx = x - padX;
+    if (align === 'right') bx = x - w - padX;
+    else if (align === 'center') bx = x - w / 2 - padX;
+    ctx.fillStyle = 'rgba(11,18,32,0.86)';
+    ctx.fillRect(bx, y - h / 2, w + padX * 2, h);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
   const poses = ov.livePoses || [];
-  // Proximity rings/links for shared trackingMapId pairs
+  const linkLabels = [];
+  // Layer (a): proximity links for shared trackingMapId pairs
   for (let i = 0; i < poses.length; i++) {
     for (let j = i + 1; j < poses.length; j++) {
       const a = poses[i], b = poses[j];
       if (!a.trackingMapId || a.trackingMapId !== b.trackingMapId) continue;
-      const dist = Math.hypot(a.positionM.x - b.positionM.x, a.positionM.z - b.positionM.z);
+      const segDx = b.positionM.x - a.positionM.x;
+      const segDz = b.positionM.z - a.positionM.z;
+      const dist = Math.hypot(segDx, segDz);
       if (dist <= 1.5) {
-        ctx.strokeStyle = dist <= 0.9 ? '#ef4444' : '#f59e0b';
+        const col = dist <= 0.9 ? '#ef4444' : '#f59e0b';
+        ctx.strokeStyle = col;
         ctx.lineWidth = dist <= 0.9 ? 2.5 : 1.5;
         ctx.beginPath(); ctx.moveTo(toX(a.positionM.x), toY(a.positionM.z)); ctx.lineTo(toX(b.positionM.x), toY(b.positionM.z)); ctx.stroke();
         const mx = (toX(a.positionM.x) + toX(b.positionM.x)) / 2;
         const my = (toY(a.positionM.z) + toY(b.positionM.z)) / 2;
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.font = '11px ui-monospace,monospace';
-        ctx.fillText(dist.toFixed(2) + 'm', mx + 4, my - 4);
+        if (Math.abs(segDx) >= Math.abs(segDz)) {
+          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx, y: my + 14, align: 'center', color: col, font: '11px ui-monospace,monospace' });
+        } else {
+          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx + 12, y: my, align: 'left', color: col, font: '11px ui-monospace,monospace' });
+        }
       }
     }
   }
 
+  // Layer (b): personal radius rings, heading arrows, and headset dots
   for (const p of poses) {
     const px = toX(p.positionM.x), py = toY(p.positionM.z);
     let col = '#22c55e';
@@ -245,10 +268,41 @@ function drawRadar(ov) {
 
     ctx.fillStyle = col;
     ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '12px ui-monospace,monospace';
-    ctx.fillText(`${p.deviceId}${p.stale ? ' (stale)' : ''}`, px + 9, py + 4);
   }
+
+  // Layer (c): proximity link labels and neighbor-repelled headset labels on top
+  for (const lbl of linkLabels) {
+    drawLabel(lbl.text, lbl.x, lbl.y, lbl.align, lbl.color, lbl.font);
+  }
+  for (let i = 0; i < poses.length; i++) {
+    const p = poses[i];
+    const px = toX(p.positionM.x), py = toY(p.positionM.z);
+    let rx = 0, ry = 0;
+    for (let j = 0; j < poses.length; j++) {
+      if (i === j) continue;
+      const q = poses[j];
+      const dxm = p.positionM.x - q.positionM.x;
+      const dzm = p.positionM.z - q.positionM.z;
+      const d = Math.hypot(dxm, dzm);
+      if (d > 0 && d <= 2.2) {
+        rx += dxm / d;
+        ry += dzm / d;
+      }
+    }
+    let lx = px, ly = py + 16, align = 'center';
+    if (Math.hypot(rx, ry) >= 0.01) {
+      if (Math.abs(rx) >= Math.abs(ry)) {
+        if (rx < 0) { lx = px - 10; ly = py; align = 'right'; }
+        else { lx = px + 10; ly = py; align = 'left'; }
+      } else {
+        if (ry < 0) { lx = px; ly = py - 24; align = 'center'; }
+        else { lx = px; ly = py + 16; align = 'center'; }
+      }
+    }
+    drawLabel(`${p.deviceId}${p.stale ? ' (stale)' : ''}`, lx, ly, align, '#f1f5f9', '12px ui-monospace,monospace');
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   if (!poses.length) {
     ctx.fillStyle = '#64748b';
     ctx.font = '13px sans-serif';
