@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spatialcue.local/contracts/access-and-closure.schema.json",
+  "title": "SpatialCue Access Grant and Closure Ledger",
+  "description": "Unified monetization/unlock grant contract and append-only operational closure ledger with optional souvenir hooks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "grants": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AccessGrant" }
+    },
+    "records": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ClosureRecord" }
+    }
+  },
+  "$defs": {
+    "AccessGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grantId",
+        "source",
+        "experienceId",
+        "releaseId",
+        "assignedDeviceIds",
+        "amountCny",
+        "currency",
+        "status",
+        "issuedAt",
+        "expiresAt"
+      ],
+      "properties": {
+        "grantId": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "string",
+          "enum": ["self_pay_qr", "voucher_redemption", "operator_issue", "agent_test"]
+        },
+        "experienceId": { "type": "string", "minLength": 1 },
+        "releaseId": { "type": "string", "minLength": 1 },
+        "assignedDeviceIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "amountCny": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "const": "CNY" },
+        "status": {
+          "type": "string",
+          "enum": ["issued", "active", "completed", "aborted", "expired"]
+        },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SouvenirArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "uri", "createdAt"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["image", "video"] },
+        "uri": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "ClosureRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordId",
+        "grantId",
+        "experienceId",
+        "releaseId",
+        "deviceIds",
+        "outcome",
+        "startedAt",
+        "endedAt",
+        "elapsedSeconds",
+        "revenueCny",
+        "souvenirs"
+      ],
+      "properties": {
+        "recordId": { "type": "string", "minLength": 1 },
+        "grantId": { "type": "string", "minLength": 1 },
+        "experienceId": { "type": "string", "minLength": 1 },
+        "releaseId": { "type": "string", "minLength": 1 },
+        "deviceIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "outcome": { "type": "string", "enum": ["completed", "aborted", "faulted"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "elapsedSeconds": { "type": "number", "minimum": 0 },
+        "revenueCny": { "type": "number", "minimum": 0 },
+        "faultSummary": { "type": "string" },
+        "souvenirs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SouvenirArtifact" }
+        }
+      }
+    }
+  }
+}

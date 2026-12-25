@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spatialcue.local/contracts/experience-package.schema.json",
+  "title": "SpatialCue Experience Package",
+  "description": "Engine-agnostic immutable content package contract deployed to PICO/HTC thin shells without rebuilding the host application.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "experience"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "experience": {
+      "$ref": "#/$defs/ExperiencePackage"
+    }
+  },
+  "$defs": {
+    "AssetEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\.\\.).+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkpointId", "label", "timelineSeconds"],
+      "properties": {
+        "checkpointId": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "timelineSeconds": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ExperiencePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "experienceId",
+        "releaseId",
+        "title",
+        "contentHash",
+        "runtimeKind",
+        "entrypoint",
+        "targetHardwareFamilies",
+        "durationSeconds",
+        "physicalSpaceRequirement",
+        "assets"
+      ],
+      "properties": {
+        "experienceId": { "type": "string", "minLength": 1 },
+        "releaseId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "runtimeKind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\.\\.).+$"
+        },
+        "targetHardwareFamilies": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["pico", "htc"]
+          }
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "physicalSpaceRequirement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minWidthM", "minDepthM", "anchorMode", "maxConcurrentUsers"],
+          "properties": {
+            "minWidthM": { "type": "number", "exclusiveMinimum": 0 },
+            "minDepthM": { "type": "number", "exclusiveMinimum": 0 },
+            "anchorMode": { "type": "string", "const": "room_origin_fixed" },
+            "maxConcurrentUsers": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "checkpoints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Checkpoint" }
+        },
+        "pricingHint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["amountCny", "currency"],
+          "properties": {
+            "amountCny": { "type": "number", "minimum": 0 },
+            "currency": { "type": "string", "const": "CNY" }
+          }
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/AssetEntry" }
+        }
+      }
+    }
+  }
+}

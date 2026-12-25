@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spatialcue.local/contracts/device-reconciliation.schema.json",
+  "title": "SpatialCue Device Reconciliation and Spatial Safety",
+  "description": "Declarative desired/observed state convergence for PICO/HTC headsets and ephemeral latest-frame room-space safety poses.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "headsets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/HeadsetNode" }
+    },
+    "desiredStates": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/DeviceDesiredState" }
+    },
+    "observedStates": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/DeviceObservedState" }
+    },
+    "safetyFrames": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SpatialSafetyFrame" }
+    }
+  },
+  "$defs": {
+    "HeadsetNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "hardwareFamily",
+        "batteryPercent",
+        "freeStorageMb",
+        "trackingMapId",
+        "trackingHealth",
+        "cachedReleaseIds",
+        "online"
+      ],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "hardwareFamily": { "type": "string", "enum": ["pico", "htc"] },
+        "batteryPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "freeStorageMb": { "type": "integer", "minimum": 0 },
+        "trackingMapId": { "type": "string" },
+        "trackingHealth": { "type": "string", "enum": ["ready", "degraded", "lost"] },
+        "cachedReleaseIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "online": { "type": "boolean" }
+      }
+    },
+    "ScenePlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z", "yawDeg"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yawDeg": { "type": "number", "minimum": -360, "maximum": 360 }
+      }
+    },
+    "DeviceDesiredState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deviceId", "generation", "mode", "updatedAt"],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "generation": { "type": "integer", "minimum": 1 },
+        "mode": { "type": "string", "enum": ["idle", "preload", "running", "paused", "emergency_stop"] },
+        "grantId": { "type": "string", "minLength": 1 },
+        "experienceId": { "type": "string", "minLength": 1 },
+        "releaseId": { "type": "string", "minLength": 1 },
+        "checkpointId": { "type": "string", "minLength": 1 },
+        "timelineSeconds": { "type": "number", "minimum": 0 },
+        "scenePlacement": { "$ref": "#/$defs/ScenePlacement" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "DeviceObservedState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deviceId", "appliedGeneration", "mode", "observedAt"],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "appliedGeneration": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "string", "enum": ["idle", "preloading", "running", "paused", "fault", "emergency_stop"] },
+        "activeReleaseId": { "type": "string", "minLength": 1 },
+        "activeCheckpointId": { "type": "string", "minLength": 1 },
+        "timelineSeconds": { "type": "number", "minimum": 0 },
+        "errorCode": { "type": "string", "minLength": 1 },
+        "errorDetail": { "type": "string" },
+        "observedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SpatialSafetyFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "seq",
+        "timestampMs",
+        "roomPosition",
+        "headingDeg",
+        "boundaryStatus",
+        "proximityRisk"
+      ],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "timestampMs": { "type": "integer", "minimum": 0 },
+        "roomPosition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "z"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" }
+          }
+        },
+        "headingDeg": { "type": "number", "minimum": 0, "maximum": 360 },
+        "boundaryStatus": { "type": "string", "enum": ["ok", "near_wall", "out_of_bounds"] },
+        "proximityRisk": { "type": "string", "enum": ["none", "warning", "critical"] }
+      }
+    }
+  }
+}
