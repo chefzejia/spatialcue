@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spatialcue.local/contracts/experience-cartridge.schema.json",
+  "title": "SpatialCue Experience Cartridge",
+  "description": "Engine- and vendor-agnostic immutable interactive or passive experience cartridge contract executed inside a pluggable guest runtime behind the resident device daemon.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "cartridge"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "cartridge": {
+      "$ref": "#/$defs/ExperienceCartridge"
+    }
+  },
+  "$defs": {
+    "ContentBlob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\.\\.).+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "RuntimeTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtimeKind", "runtimeVersion", "guestProtocolVersion"],
+      "properties": {
+        "runtimeKind": { "type": "string", "minLength": 1 },
+        "runtimeVersion": { "type": "string", "minLength": 1 },
+        "guestProtocolVersion": { "type": "string", "minLength": 1 }
+      }
+    },
+    "SpaceRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minWidthM",
+        "minDepthM",
+        "anchorRequirement",
+        "minPlayers",
+        "maxPlayers"
+      ],
+      "properties": {
+        "minWidthM": { "type": "number", "exclusiveMinimum": 0 },
+        "minDepthM": { "type": "number", "exclusiveMinimum": 0 },
+        "anchorRequirement": {
+          "type": "string",
+          "enum": ["local_stage", "shared_venue_origin"]
+        },
+        "minPlayers": { "type": "integer", "minimum": 1 },
+        "maxPlayers": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ResourceBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetProfile",
+        "targetFps",
+        "maxMemoryMb",
+        "maxPackageBytes"
+      ],
+      "properties": {
+        "targetProfile": { "type": "string", "minLength": 1 },
+        "targetFps": { "type": "integer", "minimum": 60 },
+        "maxMemoryMb": { "type": "integer", "minimum": 1 },
+        "maxPackageBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ExperienceCartridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "experienceId",
+        "releaseId",
+        "title",
+        "contentHash",
+        "runtime",
+        "entrypoint",
+        "interactionModel",
+        "openxrInputProfiles",
+        "nominalDurationSeconds",
+        "spaceRequirement",
+        "resourceBudget",
+        "assets"
+      ],
+      "properties": {
+        "experienceId": { "type": "string", "minLength": 1 },
+        "releaseId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "runtime": { "$ref": "#/$defs/RuntimeTarget" },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\.\\.).+$"
+        },
+        "interactionModel": {
+          "type": "string",
+          "enum": ["passive", "interactive"]
+        },
+        "openxrInputProfiles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "nominalDurationSeconds": { "type": "integer", "minimum": 1 },
+        "spaceRequirement": { "$ref": "#/$defs/SpaceRequirement" },
+        "resourceBudget": { "$ref": "#/$defs/ResourceBudget" },
+        "sessionBusRequired": { "type": "boolean" },
+        "verificationDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ContentBlob" }
+        }
+      }
+    }
+  }
+}

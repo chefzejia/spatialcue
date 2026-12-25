@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/access-and-closure.schema.json",
   "title": "SpatialCue Access Grant and Closure Ledger",
-  "description": "Unified monetization/unlock grant contract and append-only operational closure ledger with optional souvenir hooks.",
+  "description": "Device-agnostic access entitlement contract and append-only session closure ledger decoupled from specific currencies, payment rails, or runtime device assignments.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion"],
@@ -21,51 +21,49 @@
     }
   },
   "$defs": {
+    "MoneyAmount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minorUnits", "currency"],
+      "properties": {
+        "minorUnits": { "type": "integer", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+      }
+    },
     "AccessGrant": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "grantId",
-        "source",
+        "issuer",
         "experienceId",
-        "releaseId",
-        "assignedDeviceIds",
-        "amountCny",
-        "currency",
+        "seatCount",
         "status",
         "issuedAt",
         "expiresAt"
       ],
       "properties": {
         "grantId": { "type": "string", "minLength": 1 },
-        "source": {
-          "type": "string",
-          "enum": ["self_pay_qr", "voucher_redemption", "operator_issue", "agent_test"]
-        },
+        "issuer": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
-        "assignedDeviceIds": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
-        },
-        "amountCny": { "type": "number", "minimum": 0 },
-        "currency": { "type": "string", "const": "CNY" },
+        "seatCount": { "type": "integer", "minimum": 1 },
+        "externalOrderRef": { "type": "string", "minLength": 1 },
+        "price": { "$ref": "#/$defs/MoneyAmount" },
         "status": {
           "type": "string",
-          "enum": ["issued", "active", "completed", "aborted", "expired"]
+          "enum": ["issued", "redeemed", "revoked", "expired"]
         },
         "issuedAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" }
       }
     },
-    "SouvenirArtifact": {
+    "ExternalArtifactRef": {
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "uri", "createdAt"],
       "properties": {
-        "kind": { "type": "string", "enum": ["image", "video"] },
+        "kind": { "type": "string", "minLength": 1 },
         "uri": { "type": "string", "minLength": 1 },
         "createdAt": { "type": "string", "format": "date-time" }
       }
@@ -75,37 +73,43 @@
       "additionalProperties": false,
       "required": [
         "recordId",
+        "sessionId",
         "grantId",
+        "zoneId",
         "experienceId",
         "releaseId",
-        "deviceIds",
+        "participatingDeviceIds",
         "outcome",
         "startedAt",
         "endedAt",
         "elapsedSeconds",
-        "revenueCny",
-        "souvenirs"
+        "artifacts"
       ],
       "properties": {
         "recordId": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
         "grantId": { "type": "string", "minLength": 1 },
+        "zoneId": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
-        "deviceIds": {
+        "participatingDeviceIds": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         },
-        "outcome": { "type": "string", "enum": ["completed", "aborted", "faulted"] },
+        "outcome": {
+          "type": "string",
+          "enum": ["completed", "aborted", "faulted"]
+        },
         "startedAt": { "type": "string", "format": "date-time" },
         "endedAt": { "type": "string", "format": "date-time" },
         "elapsedSeconds": { "type": "number", "minimum": 0 },
-        "revenueCny": { "type": "number", "minimum": 0 },
+        "settledAmount": { "$ref": "#/$defs/MoneyAmount" },
         "faultSummary": { "type": "string" },
-        "souvenirs": {
+        "artifacts": {
           "type": "array",
-          "items": { "$ref": "#/$defs/SouvenirArtifact" }
+          "items": { "$ref": "#/$defs/ExternalArtifactRef" }
         }
       }
     }

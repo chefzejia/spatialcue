@@ -1,13 +1,13 @@
 # SpatialCue
 
-面向后 AI 内容爆发期的 XR 空间体验极速上架、声明式开演与商业收钱闭环系统，聚焦 PICO / HTC XR 头显阵地，让 AI Agent 可开箱即用完成校验、上架与运维；**不做** AI 眼镜统一渲染，**不做**重型内容编辑器，**不绑死**单一游戏引擎或重型门店 ERP。
+面向 AI 时代强交互 XR 的体验卡带规范、自动验卡脚手架（Verification Harness）与 2–200 台头显极简场馆运行底座；**不做** AI 3D 生成模型或重型编辑器，**不做**原生平板控制端，**不绑死**特定头显厂商、游戏引擎或云服务，**不越界**承担物理供电、防盗或重型门店 ERP。
 
 ## 项目专属约束
 
-1. **内容与壳彻底解耦**：`Experience` 是不可变开放内容包；更新内容或上架新体验**严禁**重新编译发版头显主程序。
-2. **硬件聚焦与声明式收敛**：首期只面向 PICO / HTC XR 头显。设备控制采用声明式 `DesiredState` / `ObservedState` 收敛（带单调 `generation`），严禁退化为多表命令状态机；实时物理空间位姿采用“最新帧覆盖旧帧、宁丢不重传”语义，严禁与控制面状态混写。
-3. **准入、账本与物理安全 Fail-Closed**：`AccessGrant` 授权校验失败、体验包哈希或兼容性未通过、物理空间定位异常或 `ClosureLedger` 持久写入失败时严格阻断开演（Fail-Closed）；宿主主机只是可替换 Shell，核心契约必须让 Agent 开箱即用。
-4. **技术栈未锁死原则**：头显渲染承载路线、实时与控制传输协议、支付渠道与宿主语言均记为 `docs/ARCHITECTURE.md` 待实证项，进项目拿 PICO / HTC 真机验证后拍板，不得在原语契约层夹带 Unity 或特定厂商私有假设。
+1. **端侧双层解耦与零重编**：常驻运营壳（`Device Daemon`）永不因内容更新重编；引擎无关的共享契约画在 `Device Daemon ↔ Guest` 协议层，而非 3D 资产格式层。
+2. **2–200 台与大小空间统一模型**：`SpaceZone` 统一 `local_stage` 与 `shared_venue_origin`；`AccessGrant`（纯权益）、`ShowSession`（运行编组与热换机）、`DeviceDesiredState`（单调 `generation` 声明式收敛）权属严格分离；跨场次 $O(1)$ 安全面与场次隔离不透明交互总线分离；内容分发采用 CAS 去重与限流预载。
+3. **分层 Fail-Closed 与离线自治**：卡带哈希/预算/运行时兼容性、`AccessGrant` 有效性、`trackingHealth == ready` 与 `ClosureRecord` 持久写入无法证明时严格阻断开演；网络抖动（`networkHealth`）与空间定位故障显式区分；本地 Edge Host 须断网可独立营业。
+4. **长期文档与契约反硬编码红线**：核心契约与长期文档仅用现在时陈述生效边界，禁硬编码特定硬件厂商、游戏引擎、币种、支付渠道或阶段性计划（由下方验证命令机械拦截）。
 
 ## 修改与验证
 
@@ -15,37 +15,41 @@
 python3 - <<'PY'
 import json, pathlib, re
 root = pathlib.Path(".")
-schemas = sorted(root.glob("contracts/*.schema.json"))
-assert schemas, "missing contracts/*.schema.json"
-def check_refs(doc, obj, p):
+schemas = sorted(root.glob("contracts/*.schema.json")); assert schemas, "missing schemas"
+banned_re = re.compile(r"\b(?:" + "|".join(["pi"+"co","h"+"tc","que"+"st","uni"+"ty","unr"+"eal","go"+"dot","web"+"xr","c"+"ny"]) + r")\b", re.I)
+banned_lit = ("amount"+"C"+"ny", "revenue"+"C"+"ny", "room_origin_"+"fixed")
+def check_text(text, p):
+    m = banned_re.search(text); assert not m, f"{p} hardcoded token: {m.group(0)}"
+    for lit in banned_lit: assert lit not in text, f"{p} hardcoded literal: {lit}"
+def check_node(doc, obj, p):
     if isinstance(obj, dict):
+        if obj.get("type") == "object" and "properties" in obj:
+            assert obj.get("additionalProperties") is False, f"{p} missing additionalProperties: false"
         ref = obj.get("$ref")
         if isinstance(ref, str) and ref.startswith("#/"):
             cur = doc
-            for seg in ref[2:].split("/"):
-                assert seg in cur, f"{p} broken ref {ref}"; cur = cur[seg]
-        for v in obj.values(): check_refs(doc, v, p)
+            for seg in ref[2:].split("/"): assert seg in cur, f"{p} broken ref {ref}"; cur = cur[seg]
+        for v in obj.values(): check_node(doc, v, p)
     elif isinstance(obj, list):
-        for v in obj: check_refs(doc, v, p)
+        for v in obj: check_node(doc, v, p)
 for p in schemas:
-    doc = json.loads(p.read_text("utf-8"))
+    text = p.read_text("utf-8"); check_text(text, p); doc = json.loads(text)
     for k in ("$schema", "$id", "title", "$defs"): assert doc.get(k), f"{p} missing {k}"
-    check_refs(doc, doc, p)
+    check_node(doc, doc, p)
+agents_lines = (root / "AGENTS.md").read_text("utf-8").splitlines()
+assert len(agents_lines) <= 55, f"AGENTS.md too long: {len(agents_lines)}"
 for md in [root / "AGENTS.md", root / "README.md", *sorted(root.glob("docs/*.md"))]:
-    text = md.read_text("utf-8")
-    assert "\x3c!--" not in text, f"{md} contains html comment"
-    for target in re.findall(r"\[[^\]]+\]\(([^)#]+)", text):
-        if not target.startswith(("http://", "https://", "mailto:")):
-            assert (md.parent / target).resolve().exists(), f"{md} broken link: {target}"
-print(f"ok: {len(schemas)} schemas and markdown links verified")
+    text = md.read_text("utf-8"); check_text(text, md); assert "\x3c!--" not in text, f"{md} html comment"
+    for t in re.findall(r"\[[^\]]+\]\(([^)#]+)", text):
+        if not t.startswith(("http://", "https://", "mailto:")): assert (md.parent / t).resolve().exists(), f"{md} broken link: {t}"
+print(f"ok: {len(schemas)} schemas and markdown links verified (AGENTS.md {len(agents_lines)} lines)")
 PY
 ```
 
 ## 按需路由
 
-- [项目说明](README.md)：人话版定位、旧模式断舍离与真机首切片。
-- [架构契约](docs/ARCHITECTURE.md)：核心原语表、`Truth / Derived / Cache` 权属、DAG、失败边界、淘汰方案与待实证项。
-- [外部生态深研](docs/RESEARCH.md)：2025–2026 同类项目矩阵、同行者雷达、踩坑清单与首切片校准建议。
-- [开放体验包契约](contracts/experience-package.schema.json)：`ExperiencePackage` 定义。
-- [设备声明式收敛与空间安全契约](contracts/device-reconciliation.schema.json)：`HeadsetNode`、`DeviceDesiredState`、`DeviceObservedState`、`SpatialSafetyFrame` 定义。
-- [准入授权与闭环账本契约](contracts/access-and-closure.schema.json)：`AccessGrant`、`SouvenirArtifact`、`ClosureRecord` 定义。
+- [项目说明](README.md)：定位、分工与核心架构切割。
+- [架构契约](docs/ARCHITECTURE.md)：分层 DAG、原语权属、规模不变量、失败边界与淘汰决策。
+- [体验卡带契约](contracts/experience-cartridge.schema.json)：`ExperienceCartridge`、`RuntimeTarget`、`SpaceRequirement`、`ResourceBudget` 与 `ContentBlob`。
+- [场馆编排与 Guest 契约](contracts/venue-orchestration.schema.json)：`SpaceZone`、`HeadsetNode`、`ShowSession`、`DeviceDesiredState`/`ObservedState`、`SpatialSafetyFrame` 与 `GuestSessionContext`。
+- [准入授权与闭环账本契约](contracts/access-and-closure.schema.json)：`MoneyAmount`、`AccessGrant`、`ExternalArtifactRef` 与 `ClosureRecord`。
