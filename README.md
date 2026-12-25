@@ -5,9 +5,9 @@
 ## 四组件极简骨架
 
 - **`spatialcue-core`**：共享契约校验、RFC 8785 JCS `manifestHash` 与紧凑二进制实时帧编解码。
-- **`sc-verify`**：给开发者与 AI Agent 使用的确定性验卡 CLI（规范化哈希、路径唯一、外部策略包体上限、ABI 兼容与热切压测）。
-- **`edge-host`**：单二进制离线本地服务（SQLite WAL + 限速 CAS 目录 + 二进制 UDP 防撞与 Tier 1 纯数据交互房 + 鉴权 Web 控制台与 CLI API），断网独立营业。
-- **`device-daemon`**：单前景常驻开放 XR 运行壳（钉扎 CA 入网、单调时钟租约、LRU 防重放、同进程热载与切换干净重启回收），换内容永不重编。
+- **`sc-verify`**：给开发者与 AI Agent 使用的确定性验卡 CLI（`pack`/`check`：规范化哈希、路径唯一、外部策略包体上限与实文件校验）。
+- **`edge-host`**：单二进制离线本地服务（SQLite WAL + 并发限流 HTTP Range CAS 目录 + HMAC-SHA256 认证二进制 UDP 防撞与 Tier 1 纯数据交互房 + 鉴权 Web 控制台与 CLI API），断网独立营业。
+- **`device-daemon`**：单前景常驻开放 XR / 桌面模拟运行壳（凭据指纹认证接入、单调时钟租约、LRU 防重放、同进程热载与切换 `exit 42` 干净重启回收），换内容永不重编。
 
 ## 核心架构切割
 
@@ -19,6 +19,7 @@
 
 - [AGENTS.md](AGENTS.md)：项目专属约束、验证命令与路由。
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：分层 DAG、13 项原语权属、四组件骨架、时钟/信任/失败边界与淘汰决策。
+- [docs/HARDWARE_SPIKE.md](docs/HARDWARE_SPIKE.md)：真机导出、连机压测与跨品牌坐标误差实测步骤。
 
 ## License
 

@@ -6,21 +6,21 @@
 
 ```text
 [1. sc-verify 自动验卡脚手架]
-  规范化 manifestHash · 外部策略包体上限 · 路径唯一与入包校验 · 真机热切压测
+  pack / check：规范化 manifestHash · 外部策略包体上限 · 路径唯一与实文件校验
                           │（CAS 不可变包 + Runtime ABI 版本目标）
                           ▼
 [2. edge-host 单二进制离线内核]
   ledger（SQLite WAL 持久 Truth 与熔断） · orchestrator（场次与分轨租约）
-  rt_plane（零落盘二进制 UDP 防撞与 Tier 1 交互房） · api（统一鉴权与限速 CAS）
-                          │（mTLS 控制收敛 + 独立租约心跳 + 认证二进制 UDP）
+  rt_plane（零落盘 HMAC-SHA256 认证 UDP 防撞与 Tier 1 交互房） · api（统一鉴权与并发限流 CAS）
+                          │（HTTP 凭据指纹控制收敛 + 独立租约心跳 + HMAC-SHA256 单播 UDP）
                           ▼
 [3. device-daemon 头显常驻单进程壳]
-  agent（Keystore 钉扎 CA · 单调时钟租约 · LRU 防重放）
-  xr_host（OpenXR 合成器 · 厂商薄适配 · 高优先级安全/透视层）
-  cartridge_runtime（同进程热载与切换重启回收） · kiosk_boot（锁机自拉起归 idle）
+  agent（凭据接入 · 单调时钟租约 · LRU 防重放 · 持久 streamEpoch）
+  xr_rig / safety_hud（OpenXR 与桌面模拟 · 高优先级安全与队友幽灵层）
+  cartridge_runtime（同进程热载与跨卡带 exit 42 干净重启回收）
 ```
 
-- **依赖方向**：`sc-verify → edge-host → device-daemon`。厂商定位 SDK 与 `T_brand_to_venue` 刚体变换收敛于 `xr_host` 薄适配层，严禁泄漏进内核原语；Web 控制台与 CLI 共享同一套鉴权 API，不存业务真相。
+- **依赖方向**：`sc-verify → edge-host → device-daemon`。厂商定位 SDK 与 `T_brand_to_venue` 刚体变换收敛于端侧适配层，严禁泄漏进内核原语；Web 控制台与 CLI 共享同一套鉴权 API，不存业务真相。
 - **单合成器与切换回收边界**：当前契约以“常驻运行壳同进程热载体验包”为唯一端侧运行模型；跨卡带切换时优先对运行壳执行 OS 级干净重启以彻底回收显存与全局状态，同卡带连场可直接复用。故障接管依赖看门狗秒级自拉起回 `idle`，不在未经验证前承诺百毫秒硬抢占。
 
 ## 核心原语与状态所有权（Truth / Derived / Cache）
@@ -45,20 +45,20 @@
 ## 四组件最小子系统骨架
 
 1. **`spatialcue-core`**：共享契约校验、RFC 8785 JCS `manifestHash` 计算与实时紧凑二进制帧编解码。
-2. **`sc-verify`**：确定性验卡 CLI（静态校验、路径唯一性、`entrypoint` 存在性、外部策略包体上限、`minPlayers <= maxPlayers`、ABI 兼容与实文件校验）及真机连续热切压测入口。
+2. **`sc-verify`**：确定性验卡 CLI（`pack`/`check`：静态校验、路径唯一性、`entrypoint` 存在性、外部策略包体上限、`minPlayers <= maxPlayers` 与 CAS 实文件哈希校验）。
 3. **`edge-host`（单二进制 + SQLite WAL + 本地 CAS 目录）**：
    - `ledger`：持久化全部 Truth、每机 `desiredGeneration` 游标、启动原子递增的 `hostEpoch`、`SafetyLatch` 与账本写入熔断器。
-   - `orchestrator`：内存态遥测（主机单调接收时间戳判新鲜度）、场次状态机、按席位独立 `stage` 热换机、意图物化与独立 `LeaseRenewalFrame` 心跳。
-   - `rt_plane`（零落盘）：AEAD-UDP 跨场次空间网格防撞引擎（按 `trackingMapId` 划界，合包单播严禁 Wi-Fi 组播）与场次内 **Tier 1 纯数据交互房**（权威 `sessionElapsedMs`、原子 `CAS` 实体所有权、有界版本化 KV 黑板、按 `seatIndex` 聚合的位姿转发与热换机全量快照）。
-   - `api`：mTLS 设备控制面、令牌桶限速 HTTP Range CAS 分发与统一鉴权操作员 API（供给 CLI 与内嵌静态 Web 控制台）。
-4. **`device-daemon`（单前景开放 XR 进程）**：`agent`（Keystore 钉扎 CA、单调时钟租约看门狗、有界 LRU `completedSessionIds`）、`xr_host`、`cartridge_runtime`、`kiosk_boot`（冷重启一律回 `idle` 等待对账，不持久化离线运行指令）。
+   - `orchestrator`：内存态遥测（主机单调接收时间戳判新鲜度）、场次状态机、场次内热换机门禁、意图物化与独立 `LeaseRenewalFrame` 心跳。
+   - `rt_plane`（零落盘）：HMAC-SHA256 认证单播 UDP 空间网格防撞引擎（按 `trackingMapId` 划界，严禁 Wi-Fi 组播，超时驱逐离场设备）与场次内 **Tier 1 纯数据交互房**（权威 `sessionElapsedMs`、原子 `CAS` 实体所有权、有界版本化 KV 黑板与热换机全量快照）。
+   - `api`：凭据指纹认证设备控制面、并发上限保护的 HTTP Range CAS 分发、场次隔离房间读写与统一鉴权操作员 API（供给 CLI 与内嵌静态 Web 控制台）。
+4. **`device-daemon`（单前景开放 XR 进程）**：`agent`（凭据接入、非阻塞流式 CAS 校验下载、单调时钟租约看门狗、有界 LRU `completedSessionIds`、持久递增 `streamEpoch`）、`xr_rig`/`safety_hud`、`cartridge_runtime`（跨卡带 `exit 42` 干净重启回 `idle`）。
 
 ## 时钟域、物理拓扑与失败边界
 
 - **时钟与防重放分离**：RFC 3339 墙钟仅由 `edge-host` 单方签发用于账本审计；租约、续期与新鲜度全部走相对时长与接收方单调时钟。意图变更递增 `(hostEpoch, generation)`；租约续期走 `LeaseRenewalFrame`；`emergency_stop` 无租约过期，须人工显式解除。
 - **跨品牌大空间现实**：`trackingMapId` 表示逻辑标定后的场馆坐标系，不同厂商端侧适配层通过标定刚体变换 `T_brand_to_venue` 映射至此坐标系；防撞余量计入跨品牌漂移，超出安全阈值时按 `hardwareProfile` 同构编厅。
-- **无线与规模包络（2–200 台设计目标）**：无 $O(N^2)$ P2P 与无云依赖，小店直跑普通主机、大场馆部署有线工控机与多台非重叠信道企业 AP；上行/下行实时帧按 tick 合包控包频（PPS）。
-- **分层 Fail-Closed 与离线认证**：开演前卡带/ABI 兼容、原子预占与主机侧新鲜 `trackingHealth == ready` 失败阻断本次开演（预开演中止释放 `reserved`）；开演后中止或故障一律经 `ending → closed` 写 `ClosureRecord`，写盘失败则停留在 `ending` 并触发场馆写入熔断。入群仅靠带外配对码钉扎 `caFingerprint`，吊销 `HeadsetRegistration.status = revoked` 时即时断开 mTLS 并销毁 UDP 会话密钥。
+- **无线与规模包络（2–200 台设计目标）**：无 $O(N^2)$ P2P 与无云依赖，小店直跑普通主机、大场馆部署有线工控机与多台非重叠信道企业 AP；实时防撞帧采用紧凑二进制单播 UDP 传输。
+- **分层 Fail-Closed 与专网认证**：开演/热换前卡带/ABI 兼容、原子预占、区域并发上限与主机侧新鲜 `trackingHealth == ready` 失败阻断本次操作（预开演中止释放 `reserved`）；开演后中止或故障一律经 `ending → closed` 写 `ClosureRecord`，写盘失败则停留在 `ending` 并触发场馆写入熔断。当前一期面向隔离专网，采用 HTTP 凭据指纹与每机独立 32B 密钥认证 HMAC-SHA256 UDP（无传输层加密）；吊销 `HeadsetRegistration.status = revoked` 时即时拒绝控制面请求并销毁 UDP 会话密钥与网格位姿。
 
 ## 关键淘汰决策（Why not X）
 
