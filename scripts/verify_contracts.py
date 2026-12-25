@@ -2,6 +2,7 @@
 """Verify SpatialCue JSON Schemas, governance docs, anchors, and negative cases."""
 
 import copy
+from datetime import datetime
 import json
 import pathlib
 import re
@@ -10,7 +11,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMAS_DIR = ROOT / "contracts"
 GOVERNED_DOCS = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docs" / "ARCHITECTURE.md"]
-EXPECTED_ANCHOR_COUNT = 11
+EXPECTED_ANCHOR_COUNT = 13
 AGENTS_MAX_LINES = 45
 
 BANNED_TOKENS = {
@@ -29,21 +30,30 @@ BANNED_TOKENS = {
     "alipay",
     "wechat",
 }
+COMPOUND_BRANDS = ("webxr", "visionos", "wechat", "alipay", "stripe")
 BANNED_LITERALS = ("room_origin_fixed",)
 LOOKAROUND_RE = re.compile(r"\(\?(?:=|!|<=|<!)")
+ALPHA_RUN_RE = re.compile(r"[A-Za-z]+")
+ACRONYM_SPLIT_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
 CAMEL_SPLIT_RE = re.compile(r"([a-z])([A-Z])")
-NON_ALPHA_SPLIT_RE = re.compile(r"[^A-Za-z]+")
-
-
-def tokenize_for_guard(text: str) -> list[str]:
-    spaced = CAMEL_SPLIT_RE.sub(r"\1 \2", text)
-    return [tok.lower() for tok in NON_ALPHA_SPLIT_RE.split(spaced) if tok]
+RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
 
 
 def check_no_hardcoding(text: str, source: str) -> None:
-    for tok in tokenize_for_guard(text):
-        if tok in BANNED_TOKENS:
-            raise AssertionError(f"{source}: hardcoded banned token {tok!r}")
+    for run in ALPHA_RUN_RE.findall(text):
+        low = run.lower()
+        if low in BANNED_TOKENS:
+            raise AssertionError(f"{source}: hardcoded banned token {run!r}")
+        for brand in COMPOUND_BRANDS:
+            if brand in low:
+                raise AssertionError(f"{source}: hardcoded compound brand {brand!r} in {run!r}")
+        spaced = ACRONYM_SPLIT_RE.sub(r"\1 \2", run)
+        spaced = CAMEL_SPLIT_RE.sub(r"\1 \2", spaced)
+        for sub in spaced.split():
+            if sub.lower() in BANNED_TOKENS:
+                raise AssertionError(f"{source}: hardcoded banned token {sub!r} in {run!r}")
     for lit in BANNED_LITERALS:
         if lit in text:
             raise AssertionError(f"{source}: hardcoded banned literal {lit!r}")
@@ -100,6 +110,15 @@ def resolve_ref(root_schema: dict, ref: str):
     return cur
 
 
+def validate_rfc3339(val: str, path: str) -> None:
+    assert "\n" not in val and "\r" not in val, f"{path}: newline in date-time {val!r}"
+    assert RFC3339_RE.fullmatch(val), f"{path}: invalid RFC 3339 date-time {val!r}"
+    try:
+        datetime.fromisoformat(val.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise AssertionError(f"{path}: unparseable RFC 3339 date-time {val!r}: {exc}") from exc
+
+
 def validate(val, schema, root_schema: dict, path: str = "$") -> None:
     if isinstance(schema, bool):
         if not schema:
@@ -125,9 +144,14 @@ def validate(val, schema, root_schema: dict, path: str = "$") -> None:
                 f"{path}: length {len(val)} < minLength {schema['minLength']}"
             )
         if "pattern" in schema:
-            assert re.search(schema["pattern"], val), (
-                f"{path}: {val!r} failed pattern {schema['pattern']!r}"
+            assert "\n" not in val and "\r" not in val, (
+                f"{path}: newline forbidden in pattern-checked string {val!r}"
             )
+            assert re.fullmatch(schema["pattern"], val), (
+                f"{path}: {val!r} failed fullmatch pattern {schema['pattern']!r}"
+            )
+        if schema.get("format") == "date-time":
+            validate_rfc3339(val, path)
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         if "minimum" in schema:
             assert val >= schema["minimum"], f"{path}: {val} < minimum {schema['minimum']}"
@@ -242,7 +266,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
     s_orch = schemas["venue-orchestration.schema.json"]
     s_acct = schemas["access-and-closure.schema.json"]
 
-    def def_schema(root_doc: dict, name: str) -> dict:
+    def def_schema(name: str) -> dict:
         return {"$ref": f"#/$defs/{name}"}
 
     h_a = "sha256:" + "a" * 64
@@ -256,12 +280,11 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
             "experienceId": "exp_demo",
             "releaseId": "rel_001",
             "title": "Demo Cartridge",
-            "contentHash": h_a,
-            "runtime": {"runtimeKind": "sample_runtime", "runtimeVersion": "1.0.0"},
+            "manifestHash": h_a,
+            "runtime": {"runtimeKind": "sample_runtime", "runtimeVersion": "abi-1"},
             "entrypoint": "scenes/scene..v2.glb",
             "interactionModel": "interactive",
             "nominalDurationSeconds": 180,
-            "maxPackageBytes": 268435456,
             "spaceRequirement": {
                 "minWidthM": 2.5,
                 "minDepthM": 2.5,
@@ -294,37 +317,66 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "trackingMapId": "map_hall_a_v1",
         "maxConcurrentHeadsets": 12,
     }
-    validate(zone_local, def_schema(s_orch, "SpaceZone"), s_orch)
-    validate(zone_shared, def_schema(s_orch, "SpaceZone"), s_orch)
+    validate(zone_local, def_schema("SpaceZone"), s_orch)
+    validate(zone_shared, def_schema("SpaceZone"), s_orch)
 
-    pos_reg = {
+    pos_reg_active = {
         "deviceId": "hd_001",
         "hardwareProfile": "xr_standalone_gen1",
         "credentialFingerprint": h_a,
+        "status": "active",
         "enrolledAt": ts,
     }
-    validate(pos_reg, def_schema(s_orch, "HeadsetRegistration"), s_orch)
+    pos_reg_revoked = {
+        "deviceId": "hd_002",
+        "hardwareProfile": "xr_standalone_gen1",
+        "credentialFingerprint": h_b,
+        "status": "revoked",
+        "revokedAt": ts,
+        "enrolledAt": ts,
+    }
+    validate(pos_reg_active, def_schema("HeadsetRegistration"), s_orch)
+    validate(pos_reg_revoked, def_schema("HeadsetRegistration"), s_orch)
 
     pos_tel = {
         "deviceId": "hd_001",
-        "reportedAt": ts,
-        "online": True,
-        "installedRuntimes": [{"runtimeKind": "sample_runtime", "runtimeVersion": "1.0.0"}],
+        "bootId": "boot_01",
+        "uptimeMs": 42000,
+        "installedRuntimes": [{"runtimeKind": "sample_runtime", "runtimeVersion": "abi-1"}],
         "batteryPercent": 85,
         "freeStorageBytes": 16106127360,
         "trackingMapId": "map_hall_a_v1",
         "trackingHealth": "ready",
         "networkHealth": "ok",
-        "cachedReleaseIds": ["rel_001"],
+        "cachedManifestHashes": [h_a],
     }
-    validate(pos_tel, def_schema(s_orch, "DeviceTelemetry"), s_orch)
+    validate(pos_tel, def_schema("DeviceTelemetry"), s_orch)
 
-    pos_session = {
+    latch_venue = {
+        "latchId": "lat_01",
+        "scope": "venue",
+        "active": True,
+        "reason": "operator_estop",
+        "updatedAt": ts,
+    }
+    latch_device = {
+        "latchId": "lat_02",
+        "scope": "device",
+        "targetId": "hd_002",
+        "active": True,
+        "reason": "hardware_fault",
+        "updatedAt": ts,
+    }
+    validate(latch_venue, def_schema("SafetyLatch"), s_orch)
+    validate(latch_device, def_schema("SafetyLatch"), s_orch)
+
+    pos_session_run = {
         "sessionId": "ses_01",
         "grantIds": ["gr_01", "gr_02"],
         "zoneId": "z_hall_a",
         "experienceId": "exp_demo",
         "releaseId": "rel_001",
+        "manifestHash": h_a,
         "status": "running",
         "seats": [
             {
@@ -347,95 +399,125 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "createdAt": ts,
         "updatedAt": ts,
     }
-    validate(pos_session, def_schema(s_orch, "ShowSession"), s_orch)
+    pos_session_aborted = copy.deepcopy(pos_session_run)
+    pos_session_aborted["status"] = "aborted"
+    del pos_session_aborted["startedAt"]
+    validate(pos_session_run, def_schema("ShowSession"), s_orch)
+    validate(pos_session_aborted, def_schema("ShowSession"), s_orch)
 
     des_idle = {
         "deviceId": "hd_001",
+        "hostEpoch": 2,
         "generation": 1,
         "mode": "idle",
-        "preloadReleaseIds": ["rel_002"],
-        "leaseExpiresAt": ts,
+        "preloadManifestHashes": [h_b],
+        "updatedAt": ts,
+    }
+    des_estop = {
+        "deviceId": "hd_001",
+        "hostEpoch": 2,
+        "generation": 2,
+        "mode": "emergency_stop",
         "updatedAt": ts,
     }
     des_stage = {
         "deviceId": "hd_001",
-        "generation": 2,
+        "hostEpoch": 2,
+        "generation": 3,
         "mode": "stage",
         "sessionId": "ses_01",
         "seatIndex": 0,
         "experienceId": "exp_demo",
         "releaseId": "rel_001",
+        "manifestHash": h_a,
         "zoneId": "z_hall_a",
-        "preloadReleaseIds": ["rel_002"],
-        "leaseExpiresAt": ts,
+        "preloadManifestHashes": [h_b],
+        "leaseDurationMs": 30000,
         "updatedAt": ts,
     }
     des_running = {
         "deviceId": "hd_001",
-        "generation": 3,
+        "hostEpoch": 2,
+        "generation": 4,
         "mode": "running",
         "sessionId": "ses_01",
         "seatIndex": 0,
         "experienceId": "exp_demo",
         "releaseId": "rel_001",
+        "manifestHash": h_a,
         "zoneId": "z_hall_a",
         "scenePlacement": {"x": 1.0, "y": 0.0, "z": -1.0, "yawDeg": 90.0},
-        "leaseExpiresAt": ts,
+        "leaseDurationMs": 30000,
         "updatedAt": ts,
     }
-    for obj in (des_idle, des_stage, des_running):
-        validate(obj, def_schema(s_orch, "DeviceDesiredState"), s_orch)
+    for obj in (des_idle, des_estop, des_stage, des_running):
+        validate(obj, def_schema("DeviceDesiredState"), s_orch)
+
+    pos_renewal = {
+        "deviceId": "hd_001",
+        "hostEpoch": 2,
+        "generation": 4,
+        "leaseDurationMs": 30000,
+    }
+    validate(pos_renewal, def_schema("LeaseRenewalFrame"), s_orch)
 
     obs_running = {
         "deviceId": "hd_001",
-        "appliedGeneration": 3,
+        "bootId": "boot_01",
+        "uptimeMs": 45000,
+        "appliedHostEpoch": 2,
+        "appliedGeneration": 4,
         "mode": "running",
         "activeSessionId": "ses_01",
-        "activeReleaseId": "rel_001",
-        "observedAt": ts,
+        "activeManifestHash": h_a,
     }
     obs_completed = {
         "deviceId": "hd_001",
-        "appliedGeneration": 3,
+        "bootId": "boot_01",
+        "uptimeMs": 225000,
+        "appliedHostEpoch": 2,
+        "appliedGeneration": 4,
         "mode": "completed",
         "completedSessionId": "ses_01",
-        "completedGeneration": 3,
-        "observedAt": ts,
     }
     obs_fault = {
         "deviceId": "hd_001",
-        "appliedGeneration": 3,
+        "bootId": "boot_01",
+        "uptimeMs": 50000,
+        "appliedHostEpoch": 2,
+        "appliedGeneration": 4,
         "mode": "fault",
         "errorCode": "TRACKING_LOST",
         "errorDetail": "slam lost",
-        "observedAt": ts,
     }
     for obj in (obs_running, obs_completed, obs_fault):
-        validate(obj, def_schema(s_orch, "DeviceObservedState"), s_orch)
+        validate(obj, def_schema("DeviceObservedState"), s_orch)
 
     pose_local = {
         "deviceId": "hd_001",
-        "zoneId": "z_bay_1",
+        "streamEpoch": 1,
         "anchorMode": "local_stage",
         "seq": 10,
-        "timestampMs": 1000,
+        "uptimeMs": 1000,
         "positionM": {"x": 0.1, "y": 1.6, "z": -0.2},
         "headingDeg": 359.5,
+        "trackingState": "ready",
         "boundaryStatus": "ok",
     }
     pose_shared = {
         "deviceId": "hd_001",
-        "zoneId": "z_hall_a",
+        "streamEpoch": 1,
         "anchorMode": "shared_venue_origin",
         "trackingMapId": "map_hall_a_v1",
         "seq": 11,
-        "timestampMs": 1050,
+        "uptimeMs": 1050,
         "positionM": {"x": 1.2, "y": 1.65, "z": -0.4},
         "headingDeg": 0.0,
+        "trackingState": "ready",
         "boundaryStatus": "near_wall",
     }
-    validate(pose_local, def_schema(s_orch, "DevicePoseFrame"), s_orch)
-    validate(pose_shared, def_schema(s_orch, "DevicePoseFrame"), s_orch)
+    validate(pose_local, def_schema("DevicePoseFrame"), s_orch)
+    validate(pose_shared, def_schema("DevicePoseFrame"), s_orch)
 
     prox_frame = {
         "deviceId": "hd_001",
@@ -447,11 +529,11 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
             {
                 "peerDeviceId": "hd_088",
                 "positionM": {"x": 2.0, "y": 1.6, "z": -0.5},
-                "distanceM": 0.81,
+                "peerTrackingState": "ready",
             }
         ],
     }
-    validate(prox_frame, def_schema(s_orch, "SafetyProximityFrame"), s_orch)
+    validate(prox_frame, def_schema("SafetyProximityFrame"), s_orch)
 
     pos_grant_issued = {
         "grantId": "gr_01",
@@ -466,8 +548,8 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
     }
     pos_grant_reserved = copy.deepcopy(pos_grant_issued)
     pos_grant_reserved["status"] = "reserved"
-    validate(pos_grant_issued, def_schema(s_acct, "AccessGrant"), s_acct)
-    validate(pos_grant_reserved, def_schema(s_acct, "AccessGrant"), s_acct)
+    validate(pos_grant_issued, def_schema("AccessGrant"), s_acct)
+    validate(pos_grant_reserved, def_schema("AccessGrant"), s_acct)
 
     pos_closure = {
         "recordId": "rec_01",
@@ -476,6 +558,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "zoneId": "z_hall_a",
         "experienceId": "exp_demo",
         "releaseId": "rel_001",
+        "manifestHash": h_a,
         "participatingDeviceIds": ["hd_001", "hd_002", "hd_088"],
         "seatSwaps": [
             {
@@ -491,7 +574,11 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "endedAt": ts,
         "settledAmount": {"minorUnits": 9800, "currency": "USD"},
     }
-    validate(pos_closure, def_schema(s_acct, "ClosureRecord"), s_acct)
+    pos_closure_fault = copy.deepcopy(pos_closure)
+    pos_closure_fault["outcome"] = "faulted"
+    pos_closure_fault["faultSummary"] = "headset crashed"
+    validate(pos_closure, def_schema("ClosureRecord"), s_acct)
+    validate(pos_closure_fault, def_schema("ClosureRecord"), s_acct)
 
     neg_count = 0
 
@@ -500,7 +587,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         expect_fail(label, fn)
         neg_count += 1
 
-    # 1. Cross-platform path traversal bypasses
+    # 1. Cross-platform path traversal & trailing-newline bypasses
     bad_paths = [
         "../a",
         "a/../b",
@@ -512,6 +599,7 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         r"foo\bar",
         "a\x00b",
         "   ",
+        "scenes/main.glb\n",
     ]
     for bad_path in bad_paths:
         b = copy.deepcopy(pos_cart)
@@ -521,88 +609,155 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         b2["cartridge"]["assets"][0]["path"] = bad_path
         fail_case(f"asset path {bad_path!r}", lambda b2=b2: validate(b2, s_cart, s_cart))
 
-    # 2. Hash formatting
+    # 2. Hash formatting, newline bypass, and forbidden self-declared maxPackageBytes
     b = copy.deepcopy(pos_cart)
     b["cartridge"]["assets"][0]["sha256"] = "b" * 64
     fail_case("unprefixed blob sha256", lambda: validate(b, s_cart, s_cart))
     b = copy.deepcopy(pos_cart)
-    b["cartridge"]["contentHash"] = "sha256:short"
-    fail_case("short contentHash", lambda: validate(b, s_cart, s_cart))
+    b["cartridge"]["manifestHash"] = "sha256:short"
+    fail_case("short manifestHash", lambda: validate(b, s_cart, s_cart))
+    b = copy.deepcopy(pos_cart)
+    b["cartridge"]["manifestHash"] = h_a + "\n"
+    fail_case("manifestHash trailing newline", lambda: validate(b, s_cart, s_cart))
+    b = copy.deepcopy(pos_cart)
+    b["cartridge"]["maxPackageBytes"] = 1024
+    fail_case("cartridge forbidden maxPackageBytes", lambda: validate(b, s_cart, s_cart))
 
-    # 3. SpaceZone conditional trackingMapId
+    # 3. RFC 3339 date-time validation
+    for bad_ts in ("not-a-timestamp", "2026-12-25 12:00:00", "2026-13-45T99:00:00Z"):
+        b = copy.deepcopy(pos_reg_active)
+        b["enrolledAt"] = bad_ts
+        fail_case(f"invalid date-time {bad_ts!r}", lambda b=b: validate(b, def_schema("HeadsetRegistration"), s_orch))
+
+    # 4. HeadsetRegistration revocation rules
+    b = copy.deepcopy(pos_reg_revoked)
+    del b["revokedAt"]
+    fail_case("revoked missing revokedAt", lambda: validate(b, def_schema("HeadsetRegistration"), s_orch))
+    b = copy.deepcopy(pos_reg_active)
+    b["revokedAt"] = ts
+    fail_case("active with revokedAt", lambda: validate(b, def_schema("HeadsetRegistration"), s_orch))
+
+    # 5. DeviceTelemetry removed wall-clock/derived fields & empty trackingMapId
+    for bad_key, bad_val in (("online", True), ("reportedAt", ts), ("trackingMapId", "")):
+        b = copy.deepcopy(pos_tel)
+        b[bad_key] = bad_val
+        fail_case(f"telemetry bad {bad_key}", lambda b=b: validate(b, def_schema("DeviceTelemetry"), s_orch))
+
+    # 6. SafetyLatch scope rules
+    b = copy.deepcopy(latch_venue)
+    b["targetId"] = "z_hall_a"
+    fail_case("venue latch with targetId", lambda: validate(b, def_schema("SafetyLatch"), s_orch))
+    b = copy.deepcopy(latch_device)
+    del b["targetId"]
+    fail_case("device latch missing targetId", lambda: validate(b, def_schema("SafetyLatch"), s_orch))
+
+    # 7. SpaceZone conditional trackingMapId
     b = copy.deepcopy(zone_shared)
     del b["trackingMapId"]
-    fail_case("shared zone missing trackingMapId", lambda: validate(b, def_schema(s_orch, "SpaceZone"), s_orch))
+    fail_case("shared zone missing trackingMapId", lambda: validate(b, def_schema("SpaceZone"), s_orch))
     b = copy.deepcopy(zone_local)
     b["trackingMapId"] = "map_unexpected"
-    fail_case("local zone with trackingMapId", lambda: validate(b, def_schema(s_orch, "SpaceZone"), s_orch))
+    fail_case("local zone with trackingMapId", lambda: validate(b, def_schema("SpaceZone"), s_orch))
 
-    # 4. DeviceDesiredState conditional rules
-    for missing_key in ("sessionId", "seatIndex"):
+    # 8. ShowSession startedAt rules
+    b = copy.deepcopy(pos_session_aborted)
+    b["startedAt"] = ts
+    fail_case("aborted session with startedAt", lambda: validate(b, def_schema("ShowSession"), s_orch))
+    b = copy.deepcopy(pos_session_run)
+    del b["startedAt"]
+    fail_case("running session missing startedAt", lambda: validate(b, def_schema("ShowSession"), s_orch))
+
+    # 9. DeviceDesiredState rules (epoch, lease, preload, session fields)
+    for missing_key in ("sessionId", "seatIndex", "manifestHash", "leaseDurationMs"):
         b = copy.deepcopy(des_running)
         del b[missing_key]
-        fail_case(f"running desired missing {missing_key}", lambda b=b: validate(b, def_schema(s_orch, "DeviceDesiredState"), s_orch))
+        fail_case(f"running desired missing {missing_key}", lambda b=b: validate(b, def_schema("DeviceDesiredState"), s_orch))
     b = copy.deepcopy(des_running)
-    b["preloadReleaseIds"] = ["rel_002"]
-    fail_case("running desired with preloadReleaseIds", lambda: validate(b, def_schema(s_orch, "DeviceDesiredState"), s_orch))
+    b["preloadManifestHashes"] = [h_b]
+    fail_case("running desired with preloadManifestHashes", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
+    b = copy.deepcopy(des_estop)
+    b["preloadManifestHashes"] = [h_b]
+    fail_case("emergency_stop desired with preloadManifestHashes", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
+    b = copy.deepcopy(des_idle)
+    b["leaseDurationMs"] = 30000
+    fail_case("idle desired with leaseDurationMs", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
+    b = copy.deepcopy(des_estop)
+    b["leaseDurationMs"] = 30000
+    fail_case("emergency_stop desired with leaseDurationMs", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
     b = copy.deepcopy(des_idle)
     b["sessionId"] = "ses_01"
-    fail_case("idle desired with sessionId", lambda: validate(b, def_schema(s_orch, "DeviceDesiredState"), s_orch))
+    fail_case("idle desired with sessionId", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
+    b = copy.deepcopy(des_idle)
+    b["hostEpoch"] = 0
+    fail_case("desired hostEpoch 0", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
     b = copy.deepcopy(des_idle)
     b["generation"] = 0
-    fail_case("desired generation 0", lambda: validate(b, def_schema(s_orch, "DeviceDesiredState"), s_orch))
-    b = copy.deepcopy(des_idle)
-    del b["leaseExpiresAt"]
-    fail_case("desired missing leaseExpiresAt", lambda: validate(b, def_schema(s_orch, "DeviceDesiredState"), s_orch))
+    fail_case("desired generation 0", lambda: validate(b, def_schema("DeviceDesiredState"), s_orch))
 
-    # 5. DeviceObservedState conditional rules
+    # 10. DeviceObservedState rules
+    for missing_key in ("activeSessionId", "activeManifestHash"):
+        b = copy.deepcopy(obs_running)
+        del b[missing_key]
+        fail_case(f"running observed missing {missing_key}", lambda b=b: validate(b, def_schema("DeviceObservedState"), s_orch))
     b = copy.deepcopy(obs_fault)
     del b["errorCode"]
-    fail_case("fault observed missing errorCode", lambda: validate(b, def_schema(s_orch, "DeviceObservedState"), s_orch))
-    for missing_key in ("completedSessionId", "completedGeneration"):
-        b = copy.deepcopy(obs_completed)
-        del b[missing_key]
-        fail_case(f"completed observed missing {missing_key}", lambda b=b: validate(b, def_schema(s_orch, "DeviceObservedState"), s_orch))
+    fail_case("fault observed missing errorCode", lambda: validate(b, def_schema("DeviceObservedState"), s_orch))
+    b = copy.deepcopy(obs_completed)
+    del b["completedSessionId"]
+    fail_case("completed observed missing completedSessionId", lambda: validate(b, def_schema("DeviceObservedState"), s_orch))
+    b = copy.deepcopy(obs_completed)
+    b["completedGeneration"] = 4
+    fail_case("completed observed forbidden completedGeneration", lambda: validate(b, def_schema("DeviceObservedState"), s_orch))
 
-    # 6. DevicePoseFrame conditional & angle bounds
+    # 11. DevicePoseFrame & NearbyPeerPose rules
+    b = copy.deepcopy(pose_shared)
+    b["zoneId"] = "z_hall_a"
+    fail_case("pose forbidden zoneId", lambda: validate(b, def_schema("DevicePoseFrame"), s_orch))
+    b = copy.deepcopy(pose_shared)
+    b["streamEpoch"] = 0
+    fail_case("pose streamEpoch 0", lambda: validate(b, def_schema("DevicePoseFrame"), s_orch))
     b = copy.deepcopy(pose_shared)
     del b["trackingMapId"]
-    fail_case("shared pose missing trackingMapId", lambda: validate(b, def_schema(s_orch, "DevicePoseFrame"), s_orch))
+    fail_case("shared pose missing trackingMapId", lambda: validate(b, def_schema("DevicePoseFrame"), s_orch))
     b = copy.deepcopy(pose_local)
     b["trackingMapId"] = "map_unexpected"
-    fail_case("local pose with trackingMapId", lambda: validate(b, def_schema(s_orch, "DevicePoseFrame"), s_orch))
+    fail_case("local pose with trackingMapId", lambda: validate(b, def_schema("DevicePoseFrame"), s_orch))
     b = copy.deepcopy(pose_shared)
     b["headingDeg"] = 360.0
-    fail_case("pose headingDeg 360.0", lambda: validate(b, def_schema(s_orch, "DevicePoseFrame"), s_orch))
+    fail_case("pose headingDeg 360.0", lambda: validate(b, def_schema("DevicePoseFrame"), s_orch))
+    b = copy.deepcopy(prox_frame)
+    b["nearbyPeers"][0]["distanceM"] = 0.81
+    fail_case("nearbyPeer forbidden distanceM", lambda: validate(b, def_schema("SafetyProximityFrame"), s_orch))
 
-    # 7. DeviceTelemetry empty trackingMapId
-    b = copy.deepcopy(pos_tel)
-    b["trackingMapId"] = ""
-    fail_case("telemetry empty trackingMapId", lambda: validate(b, def_schema(s_orch, "DeviceTelemetry"), s_orch))
-
-    # 8. AccessGrant constraints
+    # 12. AccessGrant constraints
     b = copy.deepcopy(pos_grant_issued)
     b["seatCount"] = 0
-    fail_case("grant seatCount 0", lambda: validate(b, def_schema(s_acct, "AccessGrant"), s_acct))
+    fail_case("grant seatCount 0", lambda: validate(b, def_schema("AccessGrant"), s_acct))
     b = copy.deepcopy(pos_grant_issued)
     b["price"]["currency"] = "usd"
-    fail_case("grant lowercase currency", lambda: validate(b, def_schema(s_acct, "AccessGrant"), s_acct))
+    fail_case("grant lowercase currency", lambda: validate(b, def_schema("AccessGrant"), s_acct))
     b = copy.deepcopy(pos_grant_issued)
     b["price"]["minorUnits"] = -1
-    fail_case("grant negative minorUnits", lambda: validate(b, def_schema(s_acct, "AccessGrant"), s_acct))
+    fail_case("grant negative minorUnits", lambda: validate(b, def_schema("AccessGrant"), s_acct))
 
-    # 9. ClosureRecord forbidden subtracted fields & empty grantIds
+    # 13. ClosureRecord rules
     b = copy.deepcopy(pos_closure)
     b["elapsedSeconds"] = 180
-    fail_case("closure forbidden elapsedSeconds", lambda: validate(b, def_schema(s_acct, "ClosureRecord"), s_acct))
+    fail_case("closure forbidden elapsedSeconds", lambda: validate(b, def_schema("ClosureRecord"), s_acct))
     b = copy.deepcopy(pos_closure)
     b["artifacts"] = []
-    fail_case("closure forbidden artifacts", lambda: validate(b, def_schema(s_acct, "ClosureRecord"), s_acct))
+    fail_case("closure forbidden artifacts", lambda: validate(b, def_schema("ClosureRecord"), s_acct))
     b = copy.deepcopy(pos_closure)
     b["grantIds"] = []
-    fail_case("closure empty grantIds", lambda: validate(b, def_schema(s_acct, "ClosureRecord"), s_acct))
+    fail_case("closure empty grantIds", lambda: validate(b, def_schema("ClosureRecord"), s_acct))
+    b = copy.deepcopy(pos_closure_fault)
+    del b["faultSummary"]
+    fail_case("faulted closure missing faultSummary", lambda: validate(b, def_schema("ClosureRecord"), s_acct))
+    b = copy.deepcopy(pos_closure_fault)
+    b["faultSummary"] = ""
+    fail_case("faulted closure empty faultSummary", lambda: validate(b, def_schema("ClosureRecord"), s_acct))
 
-    # 10. Anti-hardcoding tokenizer self-test
+    # 14. Anti-hardcoding tokenizer self-test (including all 6 previously escaped compounds)
     must_catch = [
         "pico_sdk",
         "quest3",
@@ -612,11 +767,17 @@ def run_fixture_and_negative_tests(schemas: dict[str, dict]) -> None:
         "stripe",
         "alipay",
         "USD",
+        "WebXR",
+        "visionOS",
+        "WeChatPay",
+        "AliPay",
+        "USDPrice",
+        "CNYPrice",
         "room_origin_fixed",
     ]
     for bad_sample in must_catch:
         fail_case(f"guard catches {bad_sample}", lambda s=bad_sample: check_no_hardcoding(s, "selftest"))
-    for ok_sample in ("community", "request", "question", "status", "custom"):
+    for ok_sample in ("community", "request", "question", "status", "custom", "epoch"):
         check_no_hardcoding(ok_sample, "selftest")
 
     print(f"ok: all positive fixtures and {neg_count} negative tests passed")

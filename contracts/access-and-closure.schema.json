@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/access-and-closure.schema.json",
   "title": "SpatialCue Access Grant and Closure Ledger Contracts",
-  "description": "Schema library ($defs) for device-agnostic access entitlements (idempotent on (issuer, externalOrderRef); reserved during staging/ready_barrier and released on pre-launch abort) and append-only closure ledger records without derived duration copies.",
+  "description": "Schema library ($defs) for device-agnostic access entitlements (idempotent on (issuer, externalOrderRef); whole-grant atomic reservation where sum(seatCount) >= len(seats); reserved during staging/ready_barrier and released on pre-launch abort) and append-only closure ledger records without derived duration copies. Post-launch aborts or faults always transition via ending -> closed and write a ClosureRecord.",
   "$defs": {
     "MoneyAmount": {
       "type": "object",
@@ -69,6 +69,7 @@
         "zoneId",
         "experienceId",
         "releaseId",
+        "manifestHash",
         "participatingDeviceIds",
         "seatSwaps",
         "outcome",
@@ -87,6 +88,10 @@
         "zoneId": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
+        "manifestHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
         "participatingDeviceIds": {
           "type": "array",
           "minItems": 1,
@@ -104,8 +109,19 @@
         "startedAt": { "type": "string", "format": "date-time" },
         "endedAt": { "type": "string", "format": "date-time" },
         "settledAmount": { "$ref": "#/$defs/MoneyAmount" },
-        "faultSummary": { "type": "string" }
-      }
+        "faultSummary": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "outcome": { "const": "faulted" } },
+            "required": ["outcome"]
+          },
+          "then": {
+            "required": ["faultSummary"]
+          }
+        }
+      ]
     }
   }
 }

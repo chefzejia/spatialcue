@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/venue-orchestration.schema.json",
   "title": "SpatialCue Venue Orchestration Contracts",
-  "description": "Schema library ($defs) for venue topology, device enrollment and telemetry, single-Truth session orchestration, leased desired/observed reconciliation, and split uplink/downlink ephemeral spatial safety frames. OpenXR right-handed coordinates in meters (+Y up, -Z forward), canonical angles in [0, 360), hashes prefixed with sha256:, storage in Bytes.",
+  "description": "Schema library ($defs) for venue topology, device enrollment and revocation, monotonic-clock telemetry, durable safety latches, single-Truth session orchestration, epoch-ordered leased reconciliation, independent lease renewal, and split uplink/downlink ephemeral spatial safety frames. OpenXR right-handed coordinates in meters (+Y up, -Z forward), canonical angles in [0, 360), hashes prefixed with sha256:, storage in Bytes. ShowSession.seats enforces unique seatIndex and deviceId, and SeatSwapEvent enforces fromDeviceId != toDeviceId in the kernel/verifier.",
   "$defs": {
     "InstalledRuntime": {
       "type": "object",
+      "description": "Installed runtime family and stable Runtime ABI version identifier, decoupled from daemon patch build numbers.",
       "additionalProperties": false,
       "required": ["runtimeKind", "runtimeVersion"],
       "properties": {
@@ -70,6 +71,7 @@
         "deviceId",
         "hardwareProfile",
         "credentialFingerprint",
+        "status",
         "enrolledAt"
       ],
       "properties": {
@@ -79,27 +81,52 @@
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "revokedAt": { "type": "string", "format": "date-time" },
         "enrolledAt": { "type": "string", "format": "date-time" }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "status": { "const": "revoked" } },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["revokedAt"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "status": { "const": "active" } },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": { "revokedAt": false }
+          }
+        }
+      ]
     },
     "DeviceTelemetry": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "deviceId",
-        "reportedAt",
-        "online",
+        "bootId",
+        "uptimeMs",
         "installedRuntimes",
         "batteryPercent",
         "freeStorageBytes",
         "trackingHealth",
         "networkHealth",
-        "cachedReleaseIds"
+        "cachedManifestHashes"
       ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
-        "reportedAt": { "type": "string", "format": "date-time" },
-        "online": { "type": "boolean" },
+        "bootId": { "type": "string", "minLength": 1 },
+        "uptimeMs": { "type": "integer", "minimum": 0 },
         "installedRuntimes": {
           "type": "array",
           "uniqueItems": true,
@@ -116,12 +143,48 @@
           "type": "string",
           "enum": ["ok", "degraded", "loss_high"]
         },
-        "cachedReleaseIds": {
+        "cachedManifestHashes": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
         }
       }
+    },
+    "SafetyLatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["latchId", "scope", "active", "reason", "updatedAt"],
+      "properties": {
+        "latchId": { "type": "string", "minLength": 1 },
+        "scope": {
+          "type": "string",
+          "enum": ["venue", "zone", "device"]
+        },
+        "targetId": { "type": "string", "minLength": 1 },
+        "active": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 1 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "scope": { "enum": ["zone", "device"] } },
+            "required": ["scope"]
+          },
+          "then": {
+            "required": ["targetId"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "scope": { "const": "venue" } },
+            "required": ["scope"]
+          },
+          "then": {
+            "properties": { "targetId": false }
+          }
+        }
+      ]
     },
     "Position3M": {
       "type": "object",
@@ -181,6 +244,7 @@
         "zoneId",
         "experienceId",
         "releaseId",
+        "manifestHash",
         "status",
         "seats",
         "swapHistory",
@@ -198,6 +262,10 @@
         "zoneId": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
+        "manifestHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
         "status": {
           "type": "string",
           "enum": [
@@ -222,20 +290,45 @@
         "startedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": { "enum": ["staging", "ready_barrier", "aborted"] }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": { "startedAt": false }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": { "enum": ["running", "paused", "ending", "closed"] }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["startedAt"]
+          }
+        }
+      ]
     },
     "DeviceDesiredState": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "deviceId",
+        "hostEpoch",
         "generation",
         "mode",
-        "leaseExpiresAt",
         "updatedAt"
       ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
+        "hostEpoch": { "type": "integer", "minimum": 1 },
         "generation": { "type": "integer", "minimum": 1 },
         "mode": {
           "type": "string",
@@ -245,14 +338,18 @@
         "seatIndex": { "type": "integer", "minimum": 0 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
+        "manifestHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
         "zoneId": { "type": "string", "minLength": 1 },
         "scenePlacement": { "$ref": "#/$defs/ScenePlacement" },
-        "preloadReleaseIds": {
+        "preloadManifestHashes": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
         },
-        "leaseExpiresAt": { "type": "string", "format": "date-time" },
+        "leaseDurationMs": { "type": "integer", "minimum": 1000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "allOf": [
@@ -269,7 +366,9 @@
               "seatIndex",
               "experienceId",
               "releaseId",
-              "zoneId"
+              "manifestHash",
+              "zoneId",
+              "leaseDurationMs"
             ]
           }
         },
@@ -286,32 +385,55 @@
               "seatIndex": false,
               "experienceId": false,
               "releaseId": false,
+              "manifestHash": false,
               "zoneId": false,
-              "scenePlacement": false
+              "scenePlacement": false,
+              "leaseDurationMs": false
             }
           }
         },
         {
           "if": {
             "properties": {
-              "mode": { "const": "running" }
+              "mode": { "enum": ["running", "emergency_stop"] }
             },
             "required": ["mode"]
           },
           "then": {
             "properties": {
-              "preloadReleaseIds": false
+              "preloadManifestHashes": false
             }
           }
         }
       ]
     },
+    "LeaseRenewalFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deviceId", "hostEpoch", "generation", "leaseDurationMs"],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "hostEpoch": { "type": "integer", "minimum": 1 },
+        "generation": { "type": "integer", "minimum": 1 },
+        "leaseDurationMs": { "type": "integer", "minimum": 1000 }
+      }
+    },
     "DeviceObservedState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deviceId", "appliedGeneration", "mode", "observedAt"],
+      "required": [
+        "deviceId",
+        "bootId",
+        "uptimeMs",
+        "appliedHostEpoch",
+        "appliedGeneration",
+        "mode"
+      ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
+        "bootId": { "type": "string", "minLength": 1 },
+        "uptimeMs": { "type": "integer", "minimum": 0 },
+        "appliedHostEpoch": { "type": "integer", "minimum": 0 },
         "appliedGeneration": { "type": "integer", "minimum": 0 },
         "mode": {
           "type": "string",
@@ -327,14 +449,26 @@
           ]
         },
         "activeSessionId": { "type": "string", "minLength": 1 },
-        "activeReleaseId": { "type": "string", "minLength": 1 },
+        "activeManifestHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
         "completedSessionId": { "type": "string", "minLength": 1 },
-        "completedGeneration": { "type": "integer", "minimum": 1 },
         "errorCode": { "type": "string", "minLength": 1 },
-        "errorDetail": { "type": "string" },
-        "observedAt": { "type": "string", "format": "date-time" }
+        "errorDetail": { "type": "string" }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": { "enum": ["staging", "ready", "running", "paused"] }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["activeSessionId", "activeManifestHash"]
+          }
+        },
         {
           "if": {
             "properties": { "mode": { "const": "fault" } },
@@ -350,7 +484,7 @@
             "required": ["mode"]
           },
           "then": {
-            "required": ["completedSessionId", "completedGeneration"]
+            "required": ["completedSessionId"]
           }
         }
       ]
@@ -360,26 +494,31 @@
       "additionalProperties": false,
       "required": [
         "deviceId",
-        "zoneId",
+        "streamEpoch",
         "anchorMode",
         "seq",
-        "timestampMs",
+        "uptimeMs",
         "positionM",
         "headingDeg",
+        "trackingState",
         "boundaryStatus"
       ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
-        "zoneId": { "type": "string", "minLength": 1 },
+        "streamEpoch": { "type": "integer", "minimum": 1 },
         "anchorMode": {
           "type": "string",
           "enum": ["local_stage", "shared_venue_origin"]
         },
         "trackingMapId": { "type": "string", "minLength": 1 },
         "seq": { "type": "integer", "minimum": 0 },
-        "timestampMs": { "type": "integer", "minimum": 0 },
+        "uptimeMs": { "type": "integer", "minimum": 0 },
         "positionM": { "$ref": "#/$defs/Position3M" },
         "headingDeg": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 },
+        "trackingState": {
+          "type": "string",
+          "enum": ["ready", "degraded", "lost"]
+        },
         "boundaryStatus": {
           "type": "string",
           "enum": ["ok", "near_wall", "out_of_bounds"]
@@ -415,11 +554,14 @@
     "NearbyPeerPose": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["peerDeviceId", "positionM", "distanceM"],
+      "required": ["peerDeviceId", "positionM", "peerTrackingState"],
       "properties": {
         "peerDeviceId": { "type": "string", "minLength": 1 },
         "positionM": { "$ref": "#/$defs/Position3M" },
-        "distanceM": { "type": "number", "minimum": 0 }
+        "peerTrackingState": {
+          "type": "string",
+          "enum": ["ready", "degraded", "lost", "stale"]
+        }
       }
     },
     "SafetyProximityFrame": {

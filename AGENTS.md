@@ -4,10 +4,10 @@
 
 ## 项目专属约束
 
-1. **端侧零重编与单一合成器边界**：常驻运行壳（`Device Daemon`）永不因内容更新重编；当前契约以同进程热载体验包为准，不在未经真机证伪前承诺后台安全/定位穿透独立前景 XR 进程。
-2. **唯一真相与大小空间统一**：`SpaceZone` 统一 `local_stage` 与 `shared_venue_origin`；`ShowSession` 为唯一场次 Truth（多 `grantIds`、按 `seatIndex` 绑定与换机史），`DeviceDesiredState` 为物化派发视图（带 `leaseExpiresAt` 租约与端侧防重放终态）；`HeadsetRegistration`（静态 Truth）与 `DeviceTelemetry`（带时间戳 Cache）分离；`DevicePoseFrame` 与 `SafetyProximityFrame` 分流且仅同 `trackingMapId` 参与跨机防撞。
-3. **分层 Fail-Closed、认证与离线自治**：开演前卡带/包体/运行时兼容性、原子预占核销与新鲜 `trackingHealth == ready` 失败阻断本次开演（预开演中止释放 `reserved` 权益）；完结后 `ClosureRecord` 写入失败停留在 `ending` 并触发场馆写入熔断，阻断后续新开演与核销。二层发现不授予信任，入群须绑定 `credentialFingerprint`；Web 控制台与 CLI 共用鉴权 API；Edge Host 须断网可独立营业。
-4. **核心契约反硬编码红线**：`contracts/*.schema.json`、`AGENTS.md`、`README.md` 与 `docs/ARCHITECTURE.md` 仅用现在时陈述生效边界，禁硬编码特定硬件厂商、游戏引擎、币种、支付渠道或旧单空间字面量；具体设备适配与实测记录可置于其他 `docs/*.md`。
+1. **四组件骨架与单合成器边界**：系统收敛为 `spatialcue-core`、`sc-verify`、`edge-host`（单二进制 + SQLite WAL + CAS + Tier 1 纯数据交互房）与 `device-daemon`（单前景常驻壳同进程热载，永不因内容更新重编）。跨卡带切换优先 OS 级干净重启回收，不承诺未经验证的百毫秒硬抢占。
+2. **唯一真相与离线时钟域**：`SpaceZone` 统一 `local_stage` 与 `shared_venue_origin`；`ShowSession` 为唯一场次 Truth（多 `grantIds`、按 `seatIndex` 与换机史）；控制序由持久 `(hostEpoch, generation)` 与 `SafetyLatch` 决定；租约用相对 `leaseDurationMs` 与独立 `LeaseRenewalFrame` 心跳（冷重启归 `idle`，防重放仅记 `completedSessionId`）；遥测新鲜度由主机单调收包时间判定，禁双写 `online`、`distanceM` 与 `elapsedSeconds`。
+3. **分层 Fail-Closed、认证与物理防撞**：开演前 `manifestHash`/外部包体策略/ABI 兼容、原子预占与主机新鲜 `trackingHealth == ready` 失败阻断本次开演（预开演中止释放 `reserved`）；开演后中止/故障必经 `ending → closed` 写 `ClosureRecord`（写失败触发场馆写入熔断）。入群凭带外配对码钉扎 `caFingerprint`，`HeadsetRegistration.status = revoked` 即时踢下线；`DevicePoseFrame` 不含 `zoneId` 且仅同逻辑 `trackingMapId` 参与防撞。
+4. **核心契约反硬编码红线**：`contracts/*.schema.json`、`AGENTS.md`、`README.md` 与 `docs/ARCHITECTURE.md` 仅用现在时陈述生效边界，禁硬编码特定硬件厂商、游戏引擎、币种、支付渠道或旧单空间字面量；设备适配与实测记录可置于其他 `docs/*.md`。
 
 ## 修改与验证
 
@@ -17,9 +17,9 @@ python3 scripts/verify_contracts.py
 
 ## 按需路由
 
-- [项目说明](README.md)：定位、分工、架构切割与设计包络声明。
-- [架构契约](docs/ARCHITECTURE.md)：分层 DAG、原语权属、规模/信任边界、失败语义与淘汰决策。
+- [项目说明](README.md)：定位、四组件骨架与设计包络。
+- [架构契约](docs/ARCHITECTURE.md)：分层 DAG、13 项原语权属、时钟/信任/失败边界与淘汰决策。
 - [体验卡带契约](contracts/experience-cartridge.schema.json)：`ExperienceCartridge`、`RuntimeTarget`、`SpaceRequirement` 与 `ContentBlob`。
-- [场馆编排契约](contracts/venue-orchestration.schema.json)：`SpaceZone`、`HeadsetRegistration`、`DeviceTelemetry`、`ShowSession`、`DeviceDesiredState`/`ObservedState` 与上下行空间安全帧。
+- [场馆编排契约](contracts/venue-orchestration.schema.json)：`SpaceZone`、`HeadsetRegistration`、`DeviceTelemetry`、`SafetyLatch`、`ShowSession`、`DeviceDesiredState`/`ObservedState`、`LeaseRenewalFrame` 与上下行空间安全帧。
 - [准入授权与闭环账本契约](contracts/access-and-closure.schema.json)：`MoneyAmount`、`AccessGrant`、`SeatSwapAudit` 与 `ClosureRecord`。
-- [契约与文档校验器](scripts/verify_contracts.py)：Schema 结构、RE2 正则、反硬编码分词、锚点与正负向校验。
+- [契约与文档校验器](scripts/verify_contracts.py)：Schema 结构、RE2 正则、RFC 3339、分词反硬编码、锚点与正负向校验。

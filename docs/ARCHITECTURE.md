@@ -1,66 +1,70 @@
 # Architecture
 
-本文档定义 SpatialCue 的分层依赖、核心原语权属、规模与信任边界、失败语义与淘汰决策。所有核心契约均独立于具体头显厂商、渲染引擎、币种、支付渠道与宿主机形态，并以 OpenXR 右手系米制坐标（`+Y` 向上、`-Z` 向前）、`[0, 360)` 角度域、`sha256:` 摘要与字节（`Bytes`）容量单位为唯一度量基准。
+本文档定义 SpatialCue 的分层依赖、核心原语权属、四组件最小子系统骨架、时钟/规模/信任边界与淘汰决策。所有核心契约均独立于具体头显厂商、渲染引擎、币种、支付渠道与宿主机形态，并以 OpenXR 右手系米制坐标（`+Y` 向上、`-Z` 向前）、`[0, 360)` 角度域、`sha256:` 摘要与字节（`Bytes`）容量单位为唯一基准。
 
 ## 分层与单向依赖（DAG）
 
 ```text
-[1. 外部内容生产与自动验卡脚手架（Verification Harness）]
-  外部开发者 / AI Agent 产出不可变强交互卡带
-  确定性验卡 CLI：契约与规范化哈希 · 资产唯一性与包体上限 · 模拟与单机压测
-                          │（CAS 不可变包 + runtime 版本目标）
+[1. sc-verify 自动验卡脚手架]
+  规范化 manifestHash · 外部策略包体上限 · 路径唯一与入包校验 · 真机热切压测
+                          │（CAS 不可变包 + Runtime ABI 版本目标）
                           ▼
-[2. 场馆调度内核与内容库（Edge Host）]
-  单二进制离线权威服务 + 统一鉴权 API（同时服务 Agent CLI 与零安装 Web 控制台）
-  SpaceZone · AccessGrant → ShowSession → DeviceDesiredState · ClosureRecord
-  跨场次空间裁剪安全面 · CAS 限流预载与分发
-                          │（带租约控制收敛 + 双向分流二进制安全帧）
+[2. edge-host 单二进制离线内核]
+  ledger（SQLite WAL 持久 Truth 与熔断） · orchestrator（场次与分轨租约）
+  rt_plane（零落盘二进制 UDP 防撞与 Tier 1 交互房） · api（统一鉴权与限速 CAS）
+                          │（mTLS 控制收敛 + 独立租约心跳 + 认证二进制 UDP）
                           ▼
-[3. 头显常驻运行壳（Device Daemon / Ops Shell）]
-  入网凭证绑定 · Kiosk 与看门狗自拉起 · CAS 缓存校验 · 定位体检与安全接管
-  同进程热载可插拔运行时，永不因内容更新而重编
+[3. device-daemon 头显常驻单进程壳]
+  agent（Keystore 钉扎 CA · 单调时钟租约 · LRU 防重放）
+  xr_host（OpenXR 合成器 · 厂商薄适配 · 高优先级安全/透视层）
+  cartridge_runtime（同进程热载与切换重启回收） · kiosk_boot（锁机自拉起归 idle）
 ```
 
-- **依赖方向**：`Verification Harness → Edge Host → Device Daemon`。硬件定位 SDK 与厂商私有能力收敛于 `Device Daemon` 适配层，严禁泄漏进内核原语；支付与核销系统只签发 `AccessGrant`，不侵入场次执行与头显端；Web 控制台不存业务真相，与 Agent CLI 共享同一套鉴权内核 API。
-- **单合成器边界**：移动 XR 操作系统同一时刻只允许一个前台合成器持有立体显示。当前契约以“常驻运行壳同进程热载体验包”为唯一端侧运行模型，确保体验切换免重编且安全防护与定位状态不失联；独立外部引擎进程适配在具备经过真机验证的双向安全/定位协议前不纳入现行契约。
+- **依赖方向**：`sc-verify → edge-host → device-daemon`。厂商定位 SDK 与 `T_brand_to_venue` 刚体变换收敛于 `xr_host` 薄适配层，严禁泄漏进内核原语；Web 控制台与 CLI 共享同一套鉴权 API，不存业务真相。
+- **单合成器与切换回收边界**：当前契约以“常驻运行壳同进程热载体验包”为唯一端侧运行模型；跨卡带切换时优先对运行壳执行 OS 级干净重启以彻底回收显存与全局状态，同卡带连场可直接复用。故障接管依赖看门狗秒级自拉起回 `idle`，不在未经验证前承诺百毫秒硬抢占。
 
 ## 核心原语与状态所有权（Truth / Derived / Cache）
 
 | 原语 | 分类 | 唯一所有者（契约锚点） | 约束与重建规则 |
 | --- | --- | --- | --- |
-| `ExperienceCartridge` | **Truth** | [experience-cartridge.schema.json](../contracts/experience-cartridge.schema.json) `#/$defs/ExperienceCartridge` | 不可变卡带清单；`contentHash` 哈希规范排序的 `(path, sha256, bytes)` 资产列表；验卡报告外置引用 `contentHash`，禁原地覆写已发布 `releaseId` |
-| `SpaceZone` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/SpaceZone` | 物理区尺寸、容量与锚点能力（`local_stage` 禁带地图，`shared_venue_origin` 必填 `trackingMapId`） |
-| `HeadsetRegistration` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/HeadsetRegistration` | 静态设备登记身份与入网凭证指纹（`credentialFingerprint`），在首次遥测前即可落库 |
-| `DeviceTelemetry` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceTelemetry` | 带 `reportedAt` 时间戳的动态心跳（电量、字节余量、已装运行时、定位健康、网络健康与已缓存包），断线过期不可判就绪 |
-| `AccessGrant` | **Truth** | [access-and-closure.schema.json](../contracts/access-and-closure.schema.json) `#/$defs/AccessGrant` | 设备无关准入权益，`(issuer, externalOrderRef)` 保证外部回调幂等；开演前预占 `reserved`，预开演中止释放回 `issued` |
-| `ShowSession` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/ShowSession` | 场次唯一真相：关联多个 `grantIds`（支持散客拼团）、按稳定 `seatIndex` 绑定设备与 `scenePlacement`、追加 `swapHistory` 热换机审计 |
-| `DeviceDesiredState` | **Derived**（端侧 Cache） | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceDesiredState` | 由内核按 `ShowSession` 与调度策略物化派发，带单调 `generation` 与租约 `leaseExpiresAt`；后台 `preloadReleaseIds` 与运行态解耦且 `running` 期间禁预载 |
-| `DeviceObservedState` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceObservedState` | 端侧上报 `appliedGeneration` 与状态（含终态 `completed` 携带 `completedSessionId`/`completedGeneration` 防重放，以及 `fault` 必填 `errorCode`） |
-| `DevicePoseFrame` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DevicePoseFrame` | 头显→内核瞬态上行位姿帧；`shared_venue_origin` 必填 `trackingMapId`，按 `seq` 最新覆盖旧帧，严禁落盘 |
-| `SafetyProximityFrame` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/SafetyProximityFrame` | 内核→头显瞬态下行防撞帧；仅在相同 `trackingMapId` 的 `shared_venue_origin` 空间内做邻近裁剪下发，严禁落盘 |
-| `ClosureRecord` | **Truth** | [access-and-closure.schema.json](../contracts/access-and-closure.schema.json) `#/$defs/ClosureRecord` | 追加式不可篡改场次结算账本，记录 `grantIds`、全量参与设备、`seatSwaps` 与起止时间；不存储可派生 `elapsedSeconds` |
-| 场馆与机群汇总视图 | **Derived** | 内核纯查询投影 | 按 `ClosureRecord`、`ShowSession`、`HeadsetRegistration`、`DeviceTelemetry` 与 `DeviceObservedState` 现算，禁落盘双写 |
+| `ExperienceCartridge` | **Truth** | [experience-cartridge.schema.json](../contracts/experience-cartridge.schema.json) `#/$defs/ExperienceCartridge` | 不可变卡带清单；`manifestHash` 为排除自身后的 RFC 8785 JCS 规范化哈希；包体上限由外部策略校验；`runtimeVersion` 为稳定 ABI 版本号 |
+| `SpaceZone` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/SpaceZone` | 物理区尺寸、容量与锚点能力（`local_stage` 禁带地图，`shared_venue_origin` 必填逻辑场馆坐标系 `trackingMapId`） |
+| `HeadsetRegistration` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/HeadsetRegistration` | 静态登记身份、入网凭证指纹与 `status`（`active` / `revoked`，吊销态必填 `revokedAt` 并在内存即时踢下线） |
+| `DeviceTelemetry` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceTelemetry` | 携带 `bootId` + 单调 `uptimeMs` 与 `cachedManifestHashes`；不含墙钟与 `online`（在线状态由主机单调收包时间戳现算） |
+| `SafetyLatch` | **Control Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/SafetyLatch` | 持久化的场馆/区域/单机急停闩锁（与 `hostEpoch`、每机 `desiredGeneration` 游标同库落盘），重启绝不丢失 |
+| `AccessGrant` | **Truth** | [access-and-closure.schema.json](../contracts/access-and-closure.schema.json) `#/$defs/AccessGrant` | 设备无关权益，`(issuer, externalOrderRef)` 保证幂等；整券原子预占（`sum(seatCount) >= len(seats)`），预开演中止释放回 `issued` |
+| `ShowSession` | **Truth** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/ShowSession` | 唯一场次真相（`grantIds`、`manifestHash`、稳定 `seatIndex` 席位与 `swapHistory`）；`aborted` 仅限开演前（禁带 `startedAt`） |
+| `DeviceDesiredState` | **Derived**（Control） | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceDesiredState` | 按持久 `(hostEpoch, generation)` 排序；活跃态必填 `manifestHash` 与相对 `leaseDurationMs`；`idle`/`emergency_stop` 禁带租约，`running`/`emergency_stop` 禁预载 |
+| `LeaseRenewalFrame` | **Control Heartbeat** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/LeaseRenewalFrame` | 独立于 `generation` 递增的周期续期帧，仅匹配当前 `(hostEpoch, generation)` 时刷新端侧单调时钟截止期 |
+| `DeviceObservedState` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DeviceObservedState` | 含 `bootId`、`uptimeMs`、`appliedHostEpoch` 与 `appliedGeneration`；活跃态必填 `activeSessionId`/`activeManifestHash`；`completed` 仅记 `completedSessionId` 防重放 |
+| `DevicePoseFrame` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/DevicePoseFrame` | 头显→主机瞬态上行位姿（不含 `zoneId`，含 `streamEpoch`、`uptimeMs`、`trackingState`）；`shared_venue_origin` 必填 `trackingMapId` |
+| `SafetyProximityFrame` | **Cache** | [venue-orchestration.schema.json](../contracts/venue-orchestration.schema.json) `#/$defs/SafetyProximityFrame` | 主机→头显瞬态下行防撞帧（仅按 `trackingMapId` 裁剪 `nearbyPeers` 位置与 `peerTrackingState`，不传派生 `distanceM`） |
+| `ClosureRecord` | **Truth** | [access-and-closure.schema.json](../contracts/access-and-closure.schema.json) `#/$defs/ClosureRecord` | 追加式不可篡改账本（含 `manifestHash`、`grantIds`、`seatSwaps`、`startedAt`/`endedAt`）；`faulted` 必填非空 `faultSummary`，不存派生 `elapsedSeconds` |
+| 场馆与机群汇总视图 | **Derived** | 内核纯查询投影 | 按上述 Truth 与内存态实时汇总（含 `online` 状态），禁落盘双写 |
 
-## 规模目标、物理拓扑与信任边界
+## 四组件最小子系统骨架
 
-- **设计包络（2–200 台目标，架构禁阻塞扩展）**：内核采用单二进制离线常电本地服务，不引入 $O(N^2)$ 点对点网状通信或全网广播，也不绑定云端；小规模场馆直跑于普通笔记本或迷你主机，大规模场馆部署于有线网口工控机。具体并发与无线吞吐上限以真机射频实测为准，当前契约仅保留已有真实消费方的最小字段集。
-- **大小空间与内容形态统一**：`SpaceZone` 统一 `local_stage` 与 `shared_venue_origin`，`ExperienceCartridge` 统一 `passive` 与 `interactive`。跨机物理防撞只对持有相同 `trackingMapId` 的设备生效，严禁跨地图坐标混算。
-- **CAS 去重与限流预载**：资产按 `sha256:` 内容寻址去重（`ContentBlob`），强制 `assets[].path` 唯一、`entrypoint` 命中清单、`sum(bytes) <= maxPackageBytes` 与 `minPlayers <= maxPlayers`，并通过 `DeviceDesiredState.preloadReleaseIds` 在非 `running` 态限流预载，避免挤占在演场次无线带宽。
-- **本地信任与认证边界**：局域网二层发现仅用于定位候选地址，绝不直接授予信任；设备入群须通过带外凭证绑定登记 `HeadsetRegistration.credentialFingerprint`。Web 控制台与 Agent CLI 共用同一套需操作员鉴权的内核 API，防止同网段未授权端末签发权益或触发急停。
-- **薄外部边界**：支付/POS、团购核销、设备供电防盗、卫生运维及可选云端多店汇总均位于内核之外。
+1. **`spatialcue-core`**：共享契约校验、RFC 8785 JCS `manifestHash` 计算与实时紧凑二进制帧编解码。
+2. **`sc-verify`**：确定性验卡 CLI（静态校验、路径唯一性、`entrypoint` 存在性、外部策略包体上限、`minPlayers <= maxPlayers`、ABI 兼容与实文件校验）及真机连续热切压测入口。
+3. **`edge-host`（单二进制 + SQLite WAL + 本地 CAS 目录）**：
+   - `ledger`：持久化全部 Truth、每机 `desiredGeneration` 游标、启动原子递增的 `hostEpoch`、`SafetyLatch` 与账本写入熔断器。
+   - `orchestrator`：内存态遥测（主机单调接收时间戳判新鲜度）、场次状态机、按席位独立 `stage` 热换机、意图物化与独立 `LeaseRenewalFrame` 心跳。
+   - `rt_plane`（零落盘）：AEAD-UDP 跨场次空间网格防撞引擎（按 `trackingMapId` 划界，合包单播严禁 Wi-Fi 组播）与场次内 **Tier 1 纯数据交互房**（权威 `sessionElapsedMs`、原子 `CAS` 实体所有权、有界版本化 KV 黑板、按 `seatIndex` 聚合的位姿转发与热换机全量快照）。
+   - `api`：mTLS 设备控制面、令牌桶限速 HTTP Range CAS 分发与统一鉴权操作员 API（供给 CLI 与内嵌静态 Web 控制台）。
+4. **`device-daemon`（单前景开放 XR 进程）**：`agent`（Keystore 钉扎 CA、单调时钟租约看门狗、有界 LRU `completedSessionIds`）、`xr_host`、`cartridge_runtime`、`kiosk_boot`（冷重启一律回 `idle` 等待对账，不持久化离线运行指令）。
 
-## 失败边界与关键淘汰决策（Why not X）
+## 时钟域、物理拓扑与失败边界
 
-- **开演前 Fail-Closed（阻断本次）**：卡带资产哈希/路径/包体/`runtime` 版本（与新鲜 `DeviceTelemetry.installedRuntimes` 一一匹配）校验失败、开演前 `AccessGrant` 预占/核销与 `ShowSession` 写入原子事务失败、或 `DeviceTelemetry` 过期/`trackingHealth != ready` 时，必须阻断本次开演（预开演中止时释放 `reserved` 权益回 `issued`）。
-- **完结后 Fail-Closed（场馆写入熔断）**：`ClosureRecord` 持久化失败时，场次停留在 `ending`（严禁置为 `closed`），同时触发场馆级写入熔断，阻断一切后续新场次开演与权益核销，直至账本恢复可写。
-- **断线、丢包与防重放隔离**：无线抖动（`networkHealth`）独立于空间定位健康度（`trackingHealth`）上报，避免误诊；瞬态位姿丢帧不篡改 `AccessGrant` 与 `ShowSession` 真相。端侧检查 `DeviceDesiredState.leaseExpiresAt` 并持久化已完结的 `(completedSessionId, completedGeneration)`，防止看门狗重启或换下线旧机次日通电时死循环重跑旧场次。
-- **已淘汰方案（Why not X）**：
-  - 淘汰“每换一部内容就重编整包应用”：阻断分钟级热更新与内容库复用。
-  - 淘汰“在未证伪单合成器权限前承诺后台 Daemon 在独立前景 XR Activity 后叠加 3D 安全 HUD”：缺乏 OS 实证支撑，首期收敛于同进程热载壳。
-  - 淘汰“`ShowSession` 与 `DeviceDesiredState` 同为 Truth 的双写结构”：字段冗余引发状态分叉，确立 `ShowSession` 为唯一场次真相、`DeviceDesiredState` 为物化派发视图。
-  - 淘汰“多表命令状态机（prepare/start/pause/handover 各自维护 attempt）”：以带租约与单调 `generation` 的声明式收敛替代。
-  - 淘汰“ARQ 可靠重传流传输高频空间位姿”：引发队头阻塞，必须与控制面隔离。
-  - 淘汰“无认证局域网 L2 自动入群信任”：同网段伪造主机可劫持设备或越权急停。
-  - 淘汰“200 台头显纯 P2P 互发或全网广播”：$O(N^2)$ 复杂度导致无线崩盘且无常电权威真相。
-  - 淘汰“在 `AccessGrant` 中写死设备/币种、在 `ClosureRecord` 中双写 `elapsedSeconds`”：前者阻塞热换机与多区域收款，后者制造冗余派生副本。
-  - 淘汰“另建原生平板控制端、强依赖云端 SaaS 或自建 AI 3D 生成器/编辑器”：只守卡带规范、自动验卡脚手架与离线场馆运行底座。
+- **时钟与防重放分离**：RFC 3339 墙钟仅由 `edge-host` 单方签发用于账本审计；租约、续期与新鲜度全部走相对时长与接收方单调时钟。意图变更递增 `(hostEpoch, generation)`；租约续期走 `LeaseRenewalFrame`；`emergency_stop` 无租约过期，须人工显式解除。
+- **跨品牌大空间现实**：`trackingMapId` 表示逻辑标定后的场馆坐标系，不同厂商端侧适配层通过标定刚体变换 `T_brand_to_venue` 映射至此坐标系；防撞余量计入跨品牌漂移，超出安全阈值时按 `hardwareProfile` 同构编厅。
+- **无线与规模包络（2–200 台设计目标）**：无 $O(N^2)$ P2P 与无云依赖，小店直跑普通主机、大场馆部署有线工控机与多台非重叠信道企业 AP；上行/下行实时帧按 tick 合包控包频（PPS）。
+- **分层 Fail-Closed 与离线认证**：开演前卡带/ABI 兼容、原子预占与主机侧新鲜 `trackingHealth == ready` 失败阻断本次开演（预开演中止释放 `reserved`）；开演后中止或故障一律经 `ending → closed` 写 `ClosureRecord`，写盘失败则停留在 `ending` 并触发场馆写入熔断。入群仅靠带外配对码钉扎 `caFingerprint`，吊销 `HeadsetRegistration.status = revoked` 时即时断开 mTLS 并销毁 UDP 会话密钥。
+
+## 关键淘汰决策（Why not X）
+
+- 淘汰“墙钟 `leaseExpiresAt` 与端侧 `reportedAt`”：断网 RTC 漂移或归零会击穿租约与新鲜度判定。
+- 淘汰“续期递增 `generation` + `(sessionId, generation)` 防重放”：与长场次续期及终态防重放互相死锁。
+- 淘汰“无持久化 `hostEpoch` / `desiredGeneration` / `SafetyLatch`”：主机重启会导致活机拒收急停或急停状态蒸发。
+- 淘汰“端侧 0 号头显当房主”与“主机内嵌特定 3D 引擎无头房”：前者热换/掉电毁全队，后者把引擎耦死进内核。
+- 淘汰“在 `DevicePoseFrame` 中必填 `zoneId`、`DistanceM` 或 `DeviceTelemetry.online`”：前者使离场设备隐身造成碰撞，后两者属冗余派生副本。
+- 淘汰“换内容重编整包、无认证 L2 自动信任、ARQ 可靠流传输高频位姿、外部中间件/微服务、原生平板端与自建 AI 3D 编辑器”。
