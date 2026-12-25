@@ -1,25 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/access-and-closure.schema.json",
-  "title": "SpatialCue Access Grant and Closure Ledger",
-  "description": "Device-agnostic access entitlement contract and append-only session closure ledger decoupled from specific currencies, payment rails, or runtime device assignments.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["schemaVersion"],
-  "properties": {
-    "schemaVersion": {
-      "type": "string",
-      "const": "1.0"
-    },
-    "grants": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/AccessGrant" }
-    },
-    "records": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/ClosureRecord" }
-    }
-  },
+  "title": "SpatialCue Access Grant and Closure Ledger Contracts",
+  "description": "Schema library ($defs) for device-agnostic access entitlements (idempotent on (issuer, externalOrderRef); reserved during staging/ready_barrier and released on pre-launch abort) and append-only closure ledger records without derived duration copies.",
   "$defs": {
     "MoneyAmount": {
       "type": "object",
@@ -52,20 +35,28 @@
         "price": { "$ref": "#/$defs/MoneyAmount" },
         "status": {
           "type": "string",
-          "enum": ["issued", "redeemed", "revoked", "expired"]
+          "enum": ["issued", "reserved", "redeemed", "revoked", "expired"]
         },
         "issuedAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" }
       }
     },
-    "ExternalArtifactRef": {
+    "SeatSwapAudit": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "uri", "createdAt"],
+      "required": [
+        "seatIndex",
+        "fromDeviceId",
+        "toDeviceId",
+        "swappedAt",
+        "reason"
+      ],
       "properties": {
-        "kind": { "type": "string", "minLength": 1 },
-        "uri": { "type": "string", "minLength": 1 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "seatIndex": { "type": "integer", "minimum": 0 },
+        "fromDeviceId": { "type": "string", "minLength": 1 },
+        "toDeviceId": { "type": "string", "minLength": 1 },
+        "swappedAt": { "type": "string", "format": "date-time" },
+        "reason": { "type": "string", "minLength": 1 }
       }
     },
     "ClosureRecord": {
@@ -74,21 +65,25 @@
       "required": [
         "recordId",
         "sessionId",
-        "grantId",
+        "grantIds",
         "zoneId",
         "experienceId",
         "releaseId",
         "participatingDeviceIds",
+        "seatSwaps",
         "outcome",
         "startedAt",
-        "endedAt",
-        "elapsedSeconds",
-        "artifacts"
+        "endedAt"
       ],
       "properties": {
         "recordId": { "type": "string", "minLength": 1 },
         "sessionId": { "type": "string", "minLength": 1 },
-        "grantId": { "type": "string", "minLength": 1 },
+        "grantIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "zoneId": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
@@ -98,19 +93,18 @@
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         },
+        "seatSwaps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SeatSwapAudit" }
+        },
         "outcome": {
           "type": "string",
           "enum": ["completed", "aborted", "faulted"]
         },
         "startedAt": { "type": "string", "format": "date-time" },
         "endedAt": { "type": "string", "format": "date-time" },
-        "elapsedSeconds": { "type": "number", "minimum": 0 },
         "settledAmount": { "$ref": "#/$defs/MoneyAmount" },
-        "faultSummary": { "type": "string" },
-        "artifacts": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ExternalArtifactRef" }
-        }
+        "faultSummary": { "type": "string" }
       }
     }
   }

@@ -1,44 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spatialcue.local/contracts/venue-orchestration.schema.json",
-  "title": "SpatialCue Venue Orchestration and Guest Runtime Protocol",
-  "description": "Unified orchestration, spatial safety, declarative reconciliation, and daemon-to-guest boundary contracts for 2 to 200 concurrent headsets across local and shared spaces.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["schemaVersion"],
-  "properties": {
-    "schemaVersion": {
-      "type": "string",
-      "const": "1.0"
-    },
-    "zones": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/SpaceZone" }
-    },
-    "headsets": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/HeadsetNode" }
-    },
-    "sessions": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/ShowSession" }
-    },
-    "desiredStates": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/DeviceDesiredState" }
-    },
-    "observedStates": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/DeviceObservedState" }
-    },
-    "safetyFrames": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/SpatialSafetyFrame" }
-    },
-    "guestSessionContext": {
-      "$ref": "#/$defs/GuestSessionContext"
-    }
-  },
+  "title": "SpatialCue Venue Orchestration Contracts",
+  "description": "Schema library ($defs) for venue topology, device enrollment and telemetry, single-Truth session orchestration, leased desired/observed reconciliation, and split uplink/downlink ephemeral spatial safety frames. OpenXR right-handed coordinates in meters (+Y up, -Z forward), canonical angles in [0, 360), hashes prefixed with sha256:, storage in Bytes.",
   "$defs": {
     "InstalledRuntime": {
       "type": "object",
@@ -71,39 +35,79 @@
         },
         "trackingMapId": { "type": "string", "minLength": 1 },
         "maxConcurrentHeadsets": { "type": "integer", "minimum": 1 }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "anchorCapability": { "const": "shared_venue_origin" }
+            },
+            "required": ["anchorCapability"]
+          },
+          "then": {
+            "required": ["trackingMapId"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "anchorCapability": { "const": "local_stage" }
+            },
+            "required": ["anchorCapability"]
+          },
+          "then": {
+            "properties": {
+              "trackingMapId": false
+            }
+          }
+        }
+      ]
     },
-    "HeadsetNode": {
+    "HeadsetRegistration": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "deviceId",
         "hardwareProfile",
-        "installedRuntimes",
+        "credentialFingerprint",
+        "enrolledAt"
+      ],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "hardwareProfile": { "type": "string", "minLength": 1 },
+        "credentialFingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "enrolledAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "DeviceTelemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "reportedAt",
         "online",
+        "installedRuntimes",
         "batteryPercent",
-        "thermalStatus",
-        "freeStorageMb",
+        "freeStorageBytes",
         "trackingHealth",
         "networkHealth",
         "cachedReleaseIds"
       ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
-        "hardwareProfile": { "type": "string", "minLength": 1 },
+        "reportedAt": { "type": "string", "format": "date-time" },
+        "online": { "type": "boolean" },
         "installedRuntimes": {
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/InstalledRuntime" }
         },
-        "online": { "type": "boolean" },
         "batteryPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
-        "thermalStatus": {
-          "type": "string",
-          "enum": ["nominal", "elevated", "throttling", "critical"]
-        },
-        "freeStorageMb": { "type": "integer", "minimum": 0 },
-        "trackingMapId": { "type": "string" },
+        "freeStorageBytes": { "type": "integer", "minimum": 0 },
+        "trackingMapId": { "type": "string", "minLength": 1 },
         "trackingHealth": {
           "type": "string",
           "enum": ["ready", "degraded", "lost"]
@@ -119,6 +123,16 @@
         }
       }
     },
+    "Position3M": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      }
+    },
     "ScenePlacement": {
       "type": "object",
       "additionalProperties": false,
@@ -127,7 +141,35 @@
         "x": { "type": "number" },
         "y": { "type": "number" },
         "z": { "type": "number" },
-        "yawDeg": { "type": "number", "minimum": -360, "maximum": 360 }
+        "yawDeg": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 }
+      }
+    },
+    "SeatAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seatIndex", "deviceId"],
+      "properties": {
+        "seatIndex": { "type": "integer", "minimum": 0 },
+        "deviceId": { "type": "string", "minLength": 1 },
+        "scenePlacement": { "$ref": "#/$defs/ScenePlacement" }
+      }
+    },
+    "SeatSwapEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seatIndex",
+        "fromDeviceId",
+        "toDeviceId",
+        "swappedAt",
+        "reason"
+      ],
+      "properties": {
+        "seatIndex": { "type": "integer", "minimum": 0 },
+        "fromDeviceId": { "type": "string", "minLength": 1 },
+        "toDeviceId": { "type": "string", "minLength": 1 },
+        "swappedAt": { "type": "string", "format": "date-time" },
+        "reason": { "type": "string", "minLength": 1 }
       }
     },
     "ShowSession": {
@@ -135,18 +177,24 @@
       "additionalProperties": false,
       "required": [
         "sessionId",
-        "grantId",
+        "grantIds",
         "zoneId",
         "experienceId",
         "releaseId",
         "status",
-        "memberDeviceIds",
+        "seats",
+        "swapHistory",
         "createdAt",
         "updatedAt"
       ],
       "properties": {
         "sessionId": { "type": "string", "minLength": 1 },
-        "grantId": { "type": "string", "minLength": 1 },
+        "grantIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "zoneId": { "type": "string", "minLength": 1 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
@@ -162,13 +210,15 @@
             "aborted"
           ]
         },
-        "memberDeviceIds": {
+        "seats": {
           "type": "array",
           "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "$ref": "#/$defs/SeatAssignment" }
         },
-        "sessionBusEndpoint": { "type": "string", "minLength": 1 },
+        "swapHistory": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SeatSwapEvent" }
+        },
         "startedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -177,27 +227,84 @@
     "DeviceDesiredState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deviceId", "generation", "mode", "updatedAt"],
+      "required": [
+        "deviceId",
+        "generation",
+        "mode",
+        "leaseExpiresAt",
+        "updatedAt"
+      ],
       "properties": {
         "deviceId": { "type": "string", "minLength": 1 },
         "generation": { "type": "integer", "minimum": 1 },
         "mode": {
           "type": "string",
-          "enum": ["idle", "preload", "running", "paused", "emergency_stop"]
+          "enum": ["idle", "stage", "running", "paused", "emergency_stop"]
         },
         "sessionId": { "type": "string", "minLength": 1 },
+        "seatIndex": { "type": "integer", "minimum": 0 },
         "experienceId": { "type": "string", "minLength": 1 },
         "releaseId": { "type": "string", "minLength": 1 },
         "zoneId": { "type": "string", "minLength": 1 },
         "scenePlacement": { "$ref": "#/$defs/ScenePlacement" },
-        "sessionBusEndpoint": { "type": "string", "minLength": 1 },
         "preloadReleaseIds": {
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         },
+        "leaseExpiresAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": { "enum": ["stage", "running", "paused"] }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": [
+              "sessionId",
+              "seatIndex",
+              "experienceId",
+              "releaseId",
+              "zoneId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": { "enum": ["idle", "emergency_stop"] }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "properties": {
+              "sessionId": false,
+              "seatIndex": false,
+              "experienceId": false,
+              "releaseId": false,
+              "zoneId": false,
+              "scenePlacement": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": { "const": "running" }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "properties": {
+              "preloadReleaseIds": false
+            }
+          }
+        }
+      ]
     },
     "DeviceObservedState": {
       "type": "object",
@@ -210,92 +317,135 @@
           "type": "string",
           "enum": [
             "idle",
-            "preloading",
+            "staging",
             "ready",
             "running",
             "paused",
+            "completed",
             "fault",
             "emergency_stop"
           ]
         },
         "activeSessionId": { "type": "string", "minLength": 1 },
         "activeReleaseId": { "type": "string", "minLength": 1 },
+        "completedSessionId": { "type": "string", "minLength": 1 },
+        "completedGeneration": { "type": "integer", "minimum": 1 },
         "errorCode": { "type": "string", "minLength": 1 },
         "errorDetail": { "type": "string" },
         "observedAt": { "type": "string", "format": "date-time" }
-      }
-    },
-    "SpatialSafetyFrame": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "deviceId",
-        "zoneId",
-        "seq",
-        "timestampMs",
-        "roomPosition",
-        "headingDeg",
-        "boundaryStatus",
-        "proximityRisk"
-      ],
-      "properties": {
-        "deviceId": { "type": "string", "minLength": 1 },
-        "zoneId": { "type": "string", "minLength": 1 },
-        "seq": { "type": "integer", "minimum": 0 },
-        "timestampMs": { "type": "integer", "minimum": 0 },
-        "roomPosition": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["x", "y", "z"],
-          "properties": {
-            "x": { "type": "number" },
-            "y": { "type": "number" },
-            "z": { "type": "number" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "mode": { "const": "fault" } },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["errorCode"]
           }
         },
-        "headingDeg": { "type": "number", "minimum": 0, "maximum": 360 },
-        "boundaryStatus": {
-          "type": "string",
-          "enum": ["ok", "near_wall", "out_of_bounds"]
-        },
-        "proximityRisk": {
-          "type": "string",
-          "enum": ["none", "warning", "critical"]
-        },
-        "nearestPeerDistanceM": { "type": "number", "minimum": 0 }
-      }
+        {
+          "if": {
+            "properties": { "mode": { "const": "completed" } },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["completedSessionId", "completedGeneration"]
+          }
+        }
+      ]
     },
-    "GuestSessionContext": {
+    "DevicePoseFrame": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "protocolVersion",
-        "sessionId",
         "deviceId",
         "zoneId",
         "anchorMode",
-        "memberDeviceIds",
-        "localEndpoint"
+        "seq",
+        "timestampMs",
+        "positionM",
+        "headingDeg",
+        "boundaryStatus"
       ],
       "properties": {
-        "protocolVersion": { "type": "string", "const": "1.0" },
-        "sessionId": { "type": "string", "minLength": 1 },
         "deviceId": { "type": "string", "minLength": 1 },
         "zoneId": { "type": "string", "minLength": 1 },
         "anchorMode": {
           "type": "string",
           "enum": ["local_stage", "shared_venue_origin"]
         },
-        "scenePlacement": { "$ref": "#/$defs/ScenePlacement" },
-        "memberDeviceIds": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+        "trackingMapId": { "type": "string", "minLength": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "timestampMs": { "type": "integer", "minimum": 0 },
+        "positionM": { "$ref": "#/$defs/Position3M" },
+        "headingDeg": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 },
+        "boundaryStatus": {
+          "type": "string",
+          "enum": ["ok", "near_wall", "out_of_bounds"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "anchorMode": { "const": "shared_venue_origin" }
+            },
+            "required": ["anchorMode"]
+          },
+          "then": {
+            "required": ["trackingMapId"]
+          }
         },
-        "localEndpoint": { "type": "string", "minLength": 1 },
-        "sessionBusEndpoint": { "type": "string", "minLength": 1 },
-        "maxDurationSeconds": { "type": "integer", "minimum": 1 }
+        {
+          "if": {
+            "properties": {
+              "anchorMode": { "const": "local_stage" }
+            },
+            "required": ["anchorMode"]
+          },
+          "then": {
+            "properties": {
+              "trackingMapId": false
+            }
+          }
+        }
+      ]
+    },
+    "NearbyPeerPose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["peerDeviceId", "positionM", "distanceM"],
+      "properties": {
+        "peerDeviceId": { "type": "string", "minLength": 1 },
+        "positionM": { "$ref": "#/$defs/Position3M" },
+        "distanceM": { "type": "number", "minimum": 0 }
+      }
+    },
+    "SafetyProximityFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "trackingMapId",
+        "seq",
+        "timestampMs",
+        "proximityRisk",
+        "nearbyPeers"
+      ],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "trackingMapId": { "type": "string", "minLength": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "timestampMs": { "type": "integer", "minimum": 0 },
+        "proximityRisk": {
+          "type": "string",
+          "enum": ["none", "warning", "critical"]
+        },
+        "nearbyPeers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NearbyPeerPose" }
+        }
       }
     }
   }
