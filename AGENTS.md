@@ -45,6 +45,7 @@ PY
 
 - [项目说明](README.md)：人话版定位、旧模式断舍离与真机首切片。
 - [架构契约](docs/ARCHITECTURE.md)：核心原语表、`Truth / Derived / Cache` 权属、DAG、失败边界、淘汰方案与待实证项。
+- [外部生态深研](docs/RESEARCH.md)：2025–2026 同类项目矩阵、同行者雷达、踩坑清单与首切片校准建议。
 - [开放体验包契约](contracts/experience-package.schema.json)：`ExperiencePackage` 定义。
 - [设备声明式收敛与空间安全契约](contracts/device-reconciliation.schema.json)：`HeadsetNode`、`DeviceDesiredState`、`DeviceObservedState`、`SpatialSafetyFrame` 定义。
 - [准入授权与闭环账本契约](contracts/access-and-closure.schema.json)：`AccessGrant`、`SouvenirArtifact`、`ClosureRecord` 定义。
