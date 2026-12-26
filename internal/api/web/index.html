@@ -5,210 +5,642 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>SpatialCue Edge Host</title>
   <style>
-    :root { --bg:#0f172a; --panel:#1e293b; --border:#334155; --fg:#f1f5f9; --muted:#94a3b8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --accent:#38bdf8; }
+    :root {
+      --bg:#0b1120; --surface:#131c30; --panel:#1a253d; --border:#2b3a55;
+      --fg:#f1f5f9; --muted:#94a3b8; --dim:#64748b;
+      --ok:#22c55e; --ok-bg:#052e16; --warn:#f59e0b; --warn-bg:#451a03;
+      --bad:#ef4444; --bad-bg:#450a0a; --accent:#38bdf8; --accent-bg:#082f49;
+    }
     * { box-sizing:border-box; }
-    body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
-    header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--border); background:#0b1220; }
-    header h1 { margin:0; font-size:17px; letter-spacing:0.3px; }
-    .badge { padding:3px 9px; border-radius:999px; font-size:12px; background:var(--panel); border:1px solid var(--border); }
-    .ok { color:var(--ok); border-color:var(--ok); }
-    .bad { color:var(--bad); border-color:var(--bad); }
-    .warn { color:var(--warn); border-color:var(--warn); }
+    html, body {
+      height:100%; margin:0; overflow:hidden;
+      font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+      background:var(--bg); color:var(--fg);
+    }
+    .hidden { display:none !important; }
+    .num { font-variant-numeric:tabular-nums; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+    ::-webkit-scrollbar { width:7px; height:7px; }
+    ::-webkit-scrollbar-track { background:transparent; }
+    ::-webkit-scrollbar-thumb { background:#334155; border-radius:4px; }
+    ::-webkit-scrollbar-thumb:hover { background:#475569; }
+
+    button, input, select {
+      background:#0d1526; color:var(--fg); border:1px solid var(--border);
+      border-radius:6px; padding:5px 10px; font:inherit; font-size:12.5px;
+    }
+    button { cursor:pointer; transition:border-color 0.12s, background 0.12s; white-space:nowrap; }
+    button:hover:not(:disabled) { border-color:var(--accent); }
+    button:disabled { opacity:0.45; cursor:not-allowed; }
+    button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; font-weight:600; }
+    button.primary:hover:not(:disabled) { background:#0369a1; }
+    button.danger { background:var(--bad-bg); border-color:var(--bad); color:#fecaca; font-weight:600; }
+    button.danger:hover:not(:disabled) { background:#7f1d1d; }
+    button.warn-btn { background:var(--warn-bg); border-color:var(--warn); color:#fde68a; }
+    button.ghost { background:transparent; border-color:transparent; color:var(--muted); padding:3px 6px; }
+    button.ghost:hover:not(:disabled) { border-color:var(--border); color:var(--fg); }
+    button.sm { padding:3px 8px; font-size:12px; }
+    button.pill-btn { border-radius:999px; padding:3px 10px; font-size:12px; }
+    button.pill-btn.active { background:var(--accent-bg); border-color:var(--accent); color:var(--accent); font-weight:600; }
+
+    .badge {
+      display:inline-flex; align-items:center; gap:5px; padding:2px 8px;
+      border-radius:999px; font-size:11.5px; font-weight:600;
+      background:var(--panel); border:1px solid var(--border); color:var(--fg); white-space:nowrap;
+    }
+    .badge.ok { color:#86efac; border-color:#15803d; background:var(--ok-bg); }
+    .badge.warn { color:#fde68a; border-color:#b45309; background:var(--warn-bg); }
+    .badge.bad { color:#fecaca; border-color:#b91c1c; background:var(--bad-bg); }
+    .badge.info { color:#7dd3fc; border-color:#0369a1; background:var(--accent-bg); }
+    .badge.muted { color:var(--muted); background:#0f172a; }
+    .dot { width:7px; height:7px; border-radius:50%; display:inline-block; background:currentColor; flex-shrink:0; }
+
+    /* Login */
+    #loginWrap { height:100vh; display:flex; align-items:center; justify-content:center; padding:16px; }
+    #loginBox {
+      width:100%; max-width:420px; background:var(--surface); border:1px solid var(--border);
+      border-radius:12px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,0.45);
+    }
+    .loginHead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+    .loginHead h2 { margin:0; font-size:16px; color:var(--accent); }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+
+    /* Cockpit shell */
+    #app { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+    header {
+      height:52px; flex-shrink:0; display:flex; align-items:center; gap:10px;
+      padding:0 16px; background:#070c17; border-bottom:1px solid var(--border);
+    }
+    header h1 { margin:0; font-size:15.5px; letter-spacing:0.2px; white-space:nowrap; }
+    .hdr-kpis { display:flex; align-items:center; gap:7px; overflow-x:auto; }
     .spacer { flex:1; }
-    main { padding:16px 18px; display:grid; gap:16px; max-width:1320px; margin:0 auto; }
-    .split { display:grid; grid-template-columns: minmax(320px, 1.15fr) minmax(280px, 1fr); gap:16px; }
-    @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
-    section { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; overflow-x:auto; }
-    h2 { margin:0 0 10px; font-size:14px; color:var(--accent); text-transform:uppercase; letter-spacing:0.6px; }
-    table { width:100%; border-collapse:collapse; font-size:13px; }
+
+    #alertStrip { flex-shrink:0; display:flex; flex-direction:column; gap:1px; }
+    .alert-bar {
+      padding:6px 16px; background:var(--bad-bg); border-bottom:1px solid #991b1b;
+      color:#fecaca; font-size:12.5px; font-weight:600;
+      display:flex; align-items:center; justify-content:space-between; gap:12px;
+    }
+
+    nav.tabbar {
+      height:42px; flex-shrink:0; display:flex; align-items:stretch; gap:4px;
+      padding:0 16px; background:#0c1424; border-bottom:1px solid var(--border);
+    }
+    .tab-btn {
+      background:transparent; border:none; border-bottom:2px solid transparent; border-radius:0;
+      color:var(--muted); font-size:13px; font-weight:600; padding:0 14px;
+      display:inline-flex; align-items:center; gap:7px;
+    }
+    .tab-btn:hover { color:var(--fg); }
+    .tab-btn.active { color:var(--accent); border-bottom-color:var(--accent); }
+    .tab-count {
+      font-size:11px; padding:1px 6px; border-radius:999px;
+      background:#1e293b; color:var(--muted); border:1px solid var(--border);
+    }
+    .tab-btn.active .tab-count { background:var(--accent-bg); color:#7dd3fc; border-color:#0369a1; }
+    .tab-count.bad { background:var(--bad-bg); color:#fecaca; border-color:#b91c1c; }
+
+    main { flex:1; min-height:0; overflow:hidden; padding:12px 16px; }
+    .tab-panel { height:100%; min-height:0; overflow:hidden; }
+
+    .card {
+      background:var(--surface); border:1px solid var(--border); border-radius:10px;
+      padding:12px; display:flex; flex-direction:column; min-height:0; overflow:hidden;
+    }
+    .card-hd {
+      display:flex; align-items:center; justify-content:space-between; gap:8px;
+      margin-bottom:8px; flex-shrink:0;
+    }
+    .card-hd h2 {
+      margin:0; font-size:12.5px; color:var(--accent);
+      text-transform:uppercase; letter-spacing:0.6px; display:inline-flex; align-items:center; gap:8px;
+    }
+    .scroll-box { flex:1; min-height:0; overflow:auto; }
+
+    /* Tab 1: Live Ops */
+    .ops-grid { display:grid; grid-template-columns:minmax(420px, 1.12fr) minmax(420px, 1fr); gap:14px; height:100%; min-height:0; }
+    .ops-right { display:flex; flex-direction:column; gap:12px; min-height:0; height:100%; }
+    .radar-wrap {
+      flex:1; min-height:0; display:flex; align-items:center; justify-content:center;
+      background:#090f1d; border:1px solid var(--border); border-radius:8px; padding:6px; overflow:hidden;
+    }
+    #radarCanvas { max-width:100%; max-height:100%; width:auto; height:auto; display:block; cursor:crosshair; }
+    .inspect-bar {
+      margin-top:8px; padding:6px 10px; border-radius:7px; flex-shrink:0;
+      background:var(--panel); border:1px solid var(--border); font-size:12px;
+      display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:34px;
+    }
+    .legend {
+      display:flex; flex-wrap:wrap; align-items:center; gap:12px;
+      margin-top:7px; font-size:11.5px; color:var(--muted); flex-shrink:0;
+    }
+
+    /* Seat picker */
+    .launch-controls { display:grid; grid-template-columns:1.25fr 0.75fr; gap:7px; margin-bottom:8px; align-items:center; }
+    .launch-controls select { height:32px; width:100%; min-width:0; }
+    #launchCart { grid-column:1 / -1; }
+    .picker-hd { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px; font-size:12px; color:var(--muted); }
+    #seatPicker {
+      max-height:76px; overflow-y:auto; display:flex; flex-wrap:wrap; gap:6px;
+      padding:6px; border-radius:7px; background:#0d1526; border:1px solid var(--border);
+    }
+    .seat-chip {
+      display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:999px;
+      background:var(--panel); border:1px solid var(--border); color:var(--fg); font-size:12px;
+    }
+    .seat-chip.ready { border-color:#1e4d35; }
+    .seat-chip.ready .dot { color:var(--ok); }
+    .seat-chip.selected { background:var(--accent-bg); border-color:var(--accent); color:#e0f2fe; font-weight:600; }
+    .seat-chip.disabled { opacity:0.48; cursor:not-allowed; }
+    .seat-chip.disabled .dot { color:var(--dim); }
+    #selectedSeatsBar {
+      max-height:66px; overflow-y:auto; display:flex; flex-wrap:wrap; gap:6px; margin-top:7px;
+    }
+    .chosen-seat {
+      display:inline-flex; align-items:center; gap:5px; padding:2px 6px;
+      border-radius:6px; background:var(--accent-bg); border:1px solid #0369a1; font-size:12px;
+    }
+    .chosen-seat select { padding:1px 4px; font-size:11.5px; border-radius:4px; }
+    .launch-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:9px; }
+    #launchMsg { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #launchMsg.err { color:#fca5a5; }
+    #launchMsg.ok { color:#86efac; }
+
+    /* Active session cards */
+    .ses-card {
+      background:var(--panel); border:1px solid var(--border); border-radius:8px;
+      padding:9px 10px; margin-bottom:8px; display:flex; flex-direction:column; gap:6px;
+    }
+    .ses-card.selected { border-color:var(--accent); box-shadow:inset 0 0 0 1px rgba(56,189,248,0.28); }
+    .ses-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .ses-meta { font-size:12px; color:var(--muted); display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .ses-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+
+    /* Contextual Tier 1 Room Drawer */
+    #roomDrawer {
+      flex-shrink:0; margin-top:8px; padding:9px 10px; border-radius:8px;
+      background:#0d1526; border:1px solid #0369a1;
+    }
+    #roomDrawerHead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px; }
+    #roomDrawerBody { max-height:110px; overflow:auto; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .room-block { white-space:pre-wrap; word-break:break-word; color:#cbd5e1; }
+
+    /* Tables */
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
     th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--border); white-space:nowrap; }
-    th { color:var(--muted); font-weight:600; }
-    button, input, select { background:#0f172a; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px; }
-    button { cursor:pointer; }
-    button:hover { border-color:var(--accent); }
-    button.danger { background:#450a0a; border-color:var(--bad); color:#fecaca; }
-    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
-    .banner { padding:10px 14px; border-radius:8px; background:#450a0a; border:1px solid var(--bad); color:#fecaca; font-weight:600; }
-    .hidden { display:none; }
-    #loginBox { max-width:440px; margin:12vh auto; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:24px; }
-    .loginHead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px; }
-    .loginHead h2 { margin:0; }
-    #radarCanvas { width:100%; height:auto; max-width:560px; background:#0b1220; border:1px solid var(--border); border-radius:8px; display:block; }
-    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:var(--fg); white-space:pre-wrap; word-break:break-word; }
-    .legend { display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; font-size:12px; color:var(--muted); }
+    th {
+      position:sticky; top:0; z-index:1; background:var(--surface);
+      color:var(--muted); font-weight:600; box-shadow:inset 0 -1px 0 var(--border);
+    }
+    tbody tr:hover { background:rgba(56,189,248,0.05); }
+
+    /* Tab 2: Fleet */
+    .fleet-layout { display:flex; flex-direction:column; gap:10px; height:100%; min-height:0; }
+    .toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; }
+
+    /* Tab 3: Catalog */
+    .catalog-grid { display:grid; grid-template-columns:minmax(300px, 1fr) minmax(380px, 1.35fr); gap:14px; height:100%; min-height:0; }
+    .item-card {
+      background:var(--panel); border:1px solid var(--border); border-radius:8px;
+      padding:10px 12px; margin-bottom:9px; display:flex; flex-direction:column; gap:6px;
+    }
+    .item-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .item-meta { display:flex; flex-wrap:wrap; gap:6px 12px; font-size:12px; color:var(--muted); }
+    .cap-bar { height:6px; background:#0d1526; border-radius:999px; overflow:hidden; margin-top:2px; }
+    .cap-fill { height:100%; background:var(--accent); border-radius:999px; }
+
+    /* Tab 4: Ledger & Safety */
+    .ledger-grid { display:grid; grid-template-rows:minmax(180px, 0.44fr) minmax(220px, 1fr); gap:14px; height:100%; min-height:0; }
+    .latch-form { display:flex; flex-wrap:wrap; gap:7px; align-items:center; margin-bottom:8px; flex-shrink:0; }
+
+    /* Modals */
+    .modal-backdrop {
+      position:fixed; inset:0; background:rgba(3,7,18,0.72); z-index:200;
+      display:flex; align-items:center; justify-content:center; padding:16px;
+    }
+    .modal {
+      width:100%; max-width:440px; background:var(--surface); border:1px solid var(--border);
+      border-radius:12px; padding:18px 20px; box-shadow:0 24px 60px rgba(0,0,0,0.55);
+      display:flex; flex-direction:column; gap:12px;
+    }
+    .modal h3 { margin:0; font-size:15px; color:var(--accent); }
+    .modal.danger h3 { color:#fca5a5; }
+    .field { display:flex; flex-direction:column; gap:4px; font-size:12.5px; }
+    .field label { color:var(--muted); font-weight:600; }
+    .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+    .check-row {
+      display:flex; align-items:center; gap:8px; padding:8px 10px;
+      border-radius:7px; background:var(--bad-bg); border:1px solid #991b1b; color:#fecaca; font-size:12.5px;
+    }
+    .inline-err { color:#fca5a5; font-size:12px; min-height:16px; }
+
+    /* Toast */
+    #toast {
+      position:fixed; right:18px; bottom:18px; z-index:300;
+      padding:9px 14px; border-radius:8px; font-size:12.5px; font-weight:600;
+      background:var(--panel); border:1px solid var(--accent); color:var(--fg);
+      box-shadow:0 12px 28px rgba(0,0,0,0.45); max-width:420px;
+    }
+    #toast.err { background:var(--bad-bg); border-color:var(--bad); color:#fecaca; }
+    #toast.ok { background:var(--ok-bg); border-color:#15803d; color:#86efac; }
+
+    @media (max-width: 960px) {
+      html, body, #app { height:auto; overflow:auto; }
+      main { overflow:visible; }
+      .tab-panel { height:auto; overflow:visible; }
+      .ops-grid, .catalog-grid, .ledger-grid, #roomDrawerBody { grid-template-columns:1fr; grid-template-rows:auto; height:auto; }
+      .ops-right { height:auto; }
+      .launch-controls { grid-template-columns:1fr; }
+    }
   </style>
 </head>
 <body>
-  <div id="loginBox" class="hidden">
-    <div class="loginHead">
-      <h2 id="loginTitle">SpatialCue Edge Host</h2>
-      <select id="loginLangSel" onchange="setLang(this.value)" aria-label="Language">
-        <option value="zh-CN">中文</option>
-        <option value="en">English</option>
-      </select>
+  <div id="loginWrap" class="hidden">
+    <div id="loginBox">
+      <div class="loginHead">
+        <h2 id="loginTitle">SpatialCue Edge Host</h2>
+        <select id="loginLangSel" aria-label="Language">
+          <option value="zh-CN">中文</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <p id="loginDesc" style="color:var(--muted);margin:0 0 12px"></p>
+      <div class="row">
+        <input id="tok" type="password" style="flex:1">
+        <button id="loginBtn" class="primary" data-act="login"></button>
+      </div>
+      <p id="loginErr" style="color:#fca5a5;font-size:12.5px;margin:10px 0 0;min-height:18px"></p>
     </div>
-    <p id="loginDesc" style="color:var(--muted)">Enter operator token to unlock local console.</p>
-    <div class="row">
-      <input id="tok" type="password" placeholder="Operator token" style="flex:1">
-      <button id="loginBtn" onclick="login()">Sign in</button>
-    </div>
-    <p id="loginErr" style="color:var(--bad)"></p>
   </div>
 
   <div id="app" class="hidden">
     <header>
       <h1 id="appTitle">SpatialCue Edge Host</h1>
-      <span id="epochBadge" class="badge">-</span>
-      <span id="countBadge" class="badge">-</span>
-      <span id="poseBadge" class="badge">-</span>
+      <div class="hdr-kpis">
+        <span id="epochBadge" class="badge muted num">-</span>
+        <span id="onlineBadge" class="badge muted num">-</span>
+        <span id="activeSesBadge" class="badge muted num">-</span>
+        <span id="alertBadge" class="badge warn num hidden">-</span>
+      </div>
       <div class="spacer"></div>
-      <select id="langSel" onchange="setLang(this.value)" aria-label="Language">
+      <select id="langSel" aria-label="Language">
         <option value="zh-CN">中文</option>
         <option value="en">English</option>
       </select>
-      <button id="refreshBtn" onclick="refresh()">Refresh</button>
-      <button id="estopBtn" class="danger" onclick="toggleVenueEstop()">Venue E-Stop</button>
+      <button id="refreshBtn" data-act="refresh"></button>
+      <button id="estopBtn" class="danger" data-act="estop"></button>
     </header>
-    <main>
-      <div id="circuitBanner" class="banner hidden"></div>
 
-      <div class="split">
-        <section>
-          <h2 id="hRadar">Live Spatial Floor Radar</h2>
-          <canvas id="radarCanvas" width="560" height="300"></canvas>
-          <div class="legend">
-            <span id="legReady" style="color:var(--ok)">● ready</span>
-            <span id="legWarn" style="color:var(--warn)">● degraded/stale / &le;1.5m</span>
-            <span id="legLost" style="color:var(--bad)">● lost / &le;0.9m</span>
-            <span id="radarInfo"></span>
-          </div>
-        </section>
-
-        <section>
-          <h2 id="hRoom">Live Tier 1 Room State</h2>
-          <div id="roomMeta" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
-          <div class="mono" id="roomEntities"></div>
-          <div class="mono" id="roomKV" style="margin-top:10px"></div>
-        </section>
+    <div id="alertStrip">
+      <div id="circuitBanner" class="alert-bar hidden"></div>
+      <div id="latchBanner" class="alert-bar hidden">
+        <span id="latchBannerText"></span>
+        <button class="sm danger" data-act="gotoTab" data-tab="ledger" id="latchBannerBtn"></button>
       </div>
+    </div>
 
-      <section>
-        <h2 id="hHeadsets">Headsets</h2>
-        <table>
-          <thead><tr>
-            <th id="thDev">Device</th>
-            <th id="thRegStatus">Status</th>
-            <th id="thOnline">Online</th>
-            <th id="thTracking">Tracking</th>
-            <th id="thNetwork">Network</th>
-            <th id="thBattery">Battery</th>
-            <th id="thDesired">Desired</th>
-            <th id="thObserved">Observed</th>
-            <th id="thDevAction">Action</th>
-          </tr></thead>
-          <tbody id="headsetsBody"></tbody>
-        </table>
-      </section>
+    <nav class="tabbar" role="tablist">
+      <button class="tab-btn active" role="tab" data-act="gotoTab" data-tab="ops" id="tabBtn-ops">
+        <span id="tabLabel-ops"></span>
+        <span class="tab-count num" id="tabCount-ops">0</span>
+      </button>
+      <button class="tab-btn" role="tab" data-act="gotoTab" data-tab="fleet" id="tabBtn-fleet">
+        <span id="tabLabel-fleet"></span>
+        <span class="tab-count num" id="tabCount-fleet">0/0</span>
+      </button>
+      <button class="tab-btn" role="tab" data-act="gotoTab" data-tab="catalog" id="tabBtn-catalog">
+        <span id="tabLabel-catalog"></span>
+        <span class="tab-count num" id="tabCount-catalog">0·0</span>
+      </button>
+      <button class="tab-btn" role="tab" data-act="gotoTab" data-tab="ledger" id="tabBtn-ledger">
+        <span id="tabLabel-ledger"></span>
+        <span class="tab-count num" id="tabCount-ledger">0</span>
+      </button>
+    </nav>
 
-      <section>
-        <h2 id="hLaunch">Quick Grant &amp; Launch</h2>
-        <div class="row">
-          <select id="launchZone"></select>
-          <select id="launchCart"></select>
-          <select id="launchLocale">
-            <option value=""></option>
-            <option value="zh-CN">中文 (zh-CN)</option>
-            <option value="en">English (en)</option>
-          </select>
-          <input id="launchSeats" style="min-width:220px">
-          <button id="fillOnlineBtn" onclick="fillOnline()">Fill Online</button>
-          <button id="launchBtn" onclick="quickLaunch()">Issue Grant &amp; Launch</button>
+    <main>
+      <!-- Tab 1: Live Ops -->
+      <section id="tab-ops" class="tab-panel">
+        <div class="ops-grid">
+          <div class="card">
+            <div class="card-hd">
+              <h2 id="hRadar"></h2>
+              <div class="row">
+                <select id="radarZoneSel"></select>
+                <span id="poseBadge" class="badge info num">0</span>
+              </div>
+            </div>
+            <div class="radar-wrap">
+              <canvas id="radarCanvas" width="600" height="560"></canvas>
+            </div>
+            <div id="radarInspectBar" class="inspect-bar">
+              <span id="radarInspectText" style="color:var(--muted)"></span>
+              <div id="radarInspectActs" class="row"></div>
+            </div>
+            <div class="legend">
+              <span id="legReady" style="color:var(--ok)"></span>
+              <span id="legWarn" style="color:var(--warn)"></span>
+              <span id="legLost" style="color:var(--bad)"></span>
+              <span id="radarInfo" class="num"></span>
+            </div>
+          </div>
+
+          <div class="ops-right">
+            <div class="card" style="flex-shrink:0">
+              <div class="card-hd">
+                <h2 id="hLaunch"></h2>
+                <span id="seatSelBadge" class="badge muted num">0</span>
+              </div>
+              <div class="launch-controls">
+                <select id="launchCart"></select>
+                <select id="launchZone"></select>
+                <select id="launchLocale">
+                  <option value=""></option>
+                  <option value="zh-CN">中文 (zh-CN)</option>
+                  <option value="en">English (en)</option>
+                </select>
+              </div>
+              <div class="picker-hd">
+                <span id="seatPickerLabel"></span>
+                <div class="row">
+                  <button class="sm" data-act="selectAllReady" id="btnSelectAllReady"></button>
+                  <button class="sm ghost" data-act="clearSeats" id="btnClearSeats"></button>
+                </div>
+              </div>
+              <div id="seatPicker"></div>
+              <div id="selectedSeatsBar"></div>
+              <div class="launch-foot">
+                <span id="launchMsg"></span>
+                <button id="launchBtn" class="primary" data-act="quickLaunch"></button>
+              </div>
+            </div>
+
+            <div class="card" style="flex:1">
+              <div class="card-hd">
+                <h2 id="hActiveSessions"></h2>
+                <span id="activeCardCount" class="badge muted num">0</span>
+              </div>
+              <div id="activeSessionsList" class="scroll-box"></div>
+              <div id="roomDrawer" class="hidden">
+                <div id="roomDrawerHead">
+                  <span id="roomDrawerTitle" style="font-size:11.5px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.5px"></span>
+                  <span id="roomMeta" class="mono" style="color:var(--muted)"></span>
+                </div>
+                <div id="roomDrawerBody">
+                  <div class="mono room-block" id="roomEntities"></div>
+                  <div class="mono room-block" id="roomKV"></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <p id="launchMsg" style="color:var(--muted);margin:8px 0 0"></p>
       </section>
 
-      <section>
-        <h2 id="hSessions">Sessions</h2>
-        <table>
-          <thead><tr>
-            <th id="thSession">Session</th>
-            <th id="thSesStatus">Status</th>
-            <th id="thZone">Zone</th>
-            <th id="thSeats">Seats</th>
-            <th id="thSwaps">Swaps</th>
-            <th id="thSesActions">Actions</th>
-          </tr></thead>
-          <tbody id="sessionsBody"></tbody>
-        </table>
+      <!-- Tab 2: Fleet -->
+      <section id="tab-fleet" class="tab-panel hidden">
+        <div class="card fleet-layout">
+          <div class="toolbar">
+            <div class="row" id="fleetFilters">
+              <button class="pill-btn active" data-act="fleetFilter" data-filter="all" id="ff-all"></button>
+              <button class="pill-btn" data-act="fleetFilter" data-filter="ready" id="ff-ready"></button>
+              <button class="pill-btn" data-act="fleetFilter" data-filter="issue" id="ff-issue"></button>
+              <button class="pill-btn" data-act="fleetFilter" data-filter="offline" id="ff-offline"></button>
+              <button class="pill-btn" data-act="fleetFilter" data-filter="revoked" id="ff-revoked"></button>
+            </div>
+            <input id="fleetSearch" type="search" style="min-width:240px">
+          </div>
+          <div class="scroll-box">
+            <table>
+              <thead><tr>
+                <th id="thDev"></th>
+                <th id="thProfile"></th>
+                <th id="thRegStatus"></th>
+                <th id="thOnline"></th>
+                <th id="thTracking"></th>
+                <th id="thNetwork"></th>
+                <th id="thBattery"></th>
+                <th id="thDesired"></th>
+                <th id="thObserved"></th>
+                <th id="thDevAction"></th>
+              </tr></thead>
+              <tbody id="fleetBody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
-      <section>
-        <h2 id="hLatches">Safety Latches</h2>
-        <table>
-          <thead><tr>
-            <th id="thLatch">Latch</th>
-            <th id="thScope">Scope</th>
-            <th id="thTarget">Target</th>
-            <th id="thActive">Active</th>
-            <th id="thReason">Reason</th>
-            <th id="thLatchAction">Action</th>
-          </tr></thead>
-          <tbody id="latchesBody"></tbody>
-        </table>
+      <!-- Tab 3: Zones & Cartridges -->
+      <section id="tab-catalog" class="tab-panel hidden">
+        <div class="catalog-grid">
+          <div class="card">
+            <div class="card-hd">
+              <h2 id="hZones"></h2>
+              <span id="zoneCountBadge" class="badge muted num">0</span>
+            </div>
+            <div id="zonesList" class="scroll-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-hd">
+              <h2 id="hCartridges"></h2>
+              <span id="cartCountBadge" class="badge muted num">0</span>
+            </div>
+            <div id="cartridgesList" class="scroll-box"></div>
+          </div>
+        </div>
       </section>
 
-      <section>
-        <h2 id="hClosures">Closure Ledger (Append-Only)</h2>
-        <table>
-          <thead><tr>
-            <th id="thRecord">Record</th>
-            <th id="thClSession">Session</th>
-            <th id="thOutcome">Outcome</th>
-            <th id="thDevices">Devices</th>
-            <th id="thClSwaps">Swaps</th>
-            <th id="thStarted">Started</th>
-            <th id="thEnded">Ended</th>
-          </tr></thead>
-          <tbody id="closuresBody"></tbody>
-        </table>
+      <!-- Tab 4: Ledger & Safety -->
+      <section id="tab-ledger" class="tab-panel hidden">
+        <div class="ledger-grid">
+          <div class="card">
+            <div class="card-hd">
+              <h2 id="hLatches"></h2>
+              <span id="latchCountBadge" class="badge muted num">0</span>
+            </div>
+            <div class="latch-form">
+              <select id="latchScopeSel">
+                <option value="zone" id="optScopeZone"></option>
+                <option value="device" id="optScopeDevice"></option>
+              </select>
+              <select id="latchTargetSel" style="min-width:150px"></select>
+              <input id="latchReasonInput" style="flex:1;min-width:160px">
+              <button class="danger sm" data-act="createLatch" id="btnCreateLatch"></button>
+            </div>
+            <div class="scroll-box">
+              <table>
+                <thead><tr>
+                  <th id="thLatch"></th>
+                  <th id="thScope"></th>
+                  <th id="thTarget"></th>
+                  <th id="thActive"></th>
+                  <th id="thReason"></th>
+                  <th id="thLatchUpdated"></th>
+                  <th id="thLatchAction"></th>
+                </tr></thead>
+                <tbody id="latchesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2 id="hClosures"></h2>
+              <div class="row">
+                <button class="pill-btn active" data-act="closureFilter" data-filter="all" id="cf-all"></button>
+                <button class="pill-btn" data-act="closureFilter" data-filter="completed" id="cf-completed"></button>
+                <button class="pill-btn" data-act="closureFilter" data-filter="aborted" id="cf-aborted"></button>
+                <button class="pill-btn" data-act="closureFilter" data-filter="faulted" id="cf-faulted"></button>
+                <button class="sm" data-act="exportCsv" id="btnExportCsv"></button>
+              </div>
+            </div>
+            <div class="scroll-box">
+              <table>
+                <thead><tr>
+                  <th id="thRecord"></th>
+                  <th id="thClSession"></th>
+                  <th id="thClExp"></th>
+                  <th id="thClZone"></th>
+                  <th id="thOutcome"></th>
+                  <th id="thDevices"></th>
+                  <th id="thClSwaps"></th>
+                  <th id="thStarted"></th>
+                  <th id="thEnded"></th>
+                  <th id="thFault"></th>
+                </tr></thead>
+                <tbody id="closuresBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
   </div>
+
+  <!-- Hot-Swap Modal -->
+  <div id="swapModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3 id="swapModalTitle"></h3>
+      <div id="swapModalMeta" class="mono" style="color:var(--muted)"></div>
+      <div class="field">
+        <label for="swapSeatSel" id="lblSwapSeat"></label>
+        <select id="swapSeatSel"></select>
+      </div>
+      <div class="field">
+        <label for="swapToSel" id="lblSwapTo"></label>
+        <select id="swapToSel"></select>
+        <span id="swapEmptyHint" class="hidden" style="color:#fde68a;font-size:12px"></span>
+      </div>
+      <div class="field">
+        <label for="swapReasonSel" id="lblSwapReason"></label>
+        <select id="swapReasonSel"></select>
+      </div>
+      <div id="swapErr" class="inline-err"></div>
+      <div class="modal-actions">
+        <button data-act="closeSwap" id="btnSwapCancel"></button>
+        <button class="primary" data-act="submitSwap" id="btnSwapSubmit"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal" id="confirmModalCard">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmBody" style="margin:0;color:var(--fg);font-size:13px"></p>
+      <label id="confirmCheckWrap" class="check-row hidden">
+        <input type="checkbox" id="confirmCheck">
+        <span id="confirmCheckText"></span>
+      </label>
+      <div class="modal-actions">
+        <button data-act="closeConfirm" id="btnConfirmCancel"></button>
+        <button class="danger" data-act="submitConfirm" id="btnConfirmSubmit"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden" role="status"></div>
 
 <script>
 const I18N = {
   'zh-CN': {
     pageTitle: 'SpatialCue 场馆中控台',
-    brandTitle: 'SpatialCue Edge Host 场馆中控台',
+    brandTitle: 'SpatialCue Edge Host',
     loginDesc: '请输入操作员口令以解锁本地离线中控台。',
     tokPlaceholder: '操作员口令',
     signIn: '登录',
     epochBadge: '纪元 {n}',
-    countBadge: '{n} 台头显',
-    poseBadge: '{n} 个实时位姿',
+    onlineBadge: '在线 {on}/{total}',
+    activeBadge: '进行中 {n}',
+    alertBadge: '告警 {n}',
     refresh: '刷新',
     estopTrigger: '全场急停',
     estopClear: '解除全场急停',
     circuitBanner: '账本写入熔断已开启：{reason}',
+    latchBanner: '当前有 {n} 条安全急停闩锁生效中。',
+    viewLatches: '查看安全闩锁',
+    tabOps: '现场总控',
+    tabFleet: '机群运维',
+    tabCatalog: '场地与卡带',
+    tabLedger: '账本与安全',
     hRadar: '实时空间雷达',
+    radarAutoFollow: '自动跟随活跃场',
+    poseBadge: '{n} 实时位姿',
     legReady: '● 定位就绪',
     legWarn: '● 降级/超时 / ≤1.5m',
     legLost: '● 丢跟 / ≤0.9m',
     radarInfo: '1m 网格 · {w}m×{d}m{zone}',
     radarWaiting: '等待二进制 UDP 位姿帧…',
+    radarInspectHint: '点击雷达上的头显点查看详情或快速加席',
+    radarInspectLine: '{id} · 电量 {bat}% · {track} · {mode} g{gen}',
+    addSeat: '加入席位',
     staleSuffix: ' (超时)',
-    hRoom: '实时 Tier 1 房态',
-    roomEmpty: '当前无活跃场次房间。',
-    roomMeta: '房间 {id} · {state} · 已运行 {ms} ms · {bytes} B',
+    hLaunch: '快捷发券与开演',
+    localeDefault: '设备默认语言',
+    localeShortDefault: '默认',
+    seatPickerLabel: '点选空闲就绪头显（按点击顺序排席位）',
+    seatSelBadge: '已选 {n} 台',
+    selectAllReady: '全选空闲',
+    clearSeats: '清空',
+    noHeadsetsEnrolled: '暂无已登记头显',
+    busyTag: '忙碌',
+    offlineTag: '离线',
+    notReadyTag: '未就绪',
+    revokedTag: '已吊销',
+    latchedTag: '急停',
+    launchBtn: '发券并开演',
+    launchErrMissing: '请选择区域、卡带并至少勾选 1 台头显',
+    launchedMsg: '已启动场次 {id}',
+    errorPrefix: '错误：{msg}',
+    hActiveSessions: '活跃场次',
+    noActiveSessions: '当前无活跃场次，请在上方点选空闲头显开演。',
+    roomDrawerTitle: 'Tier 1 实时房态',
+    roomMeta: '{id} · {state} · {ms} ms · {bytes} B',
     roomRunning: '运行中',
     roomPaused: '暂停/准备中',
-    roomEntities: '实体锁 (CAS)：',
-    roomEntitiesEmpty: '实体锁 (CAS)：（无）',
-    roomKV: 'KV 黑板：',
-    roomKVEmpty: 'KV 黑板：（空）',
-    roomUnavailable: '无法读取房态：{err}',
-    hHeadsets: '头显机群',
+    roomEntities: '实体锁 (CAS):',
+    roomEntitiesEmpty: '实体锁 (CAS): (无)',
+    roomKV: 'KV 黑板:',
+    roomKVEmpty: 'KV 黑板: (空)',
+    roomUnavailable: '房态不可用：{err}',
+    inspectRoom: '房态',
+    seatWord: '座',
+    swapCount: '换机 {n}',
+    start: '开演',
+    abort: '中止',
+    pause: '暂停',
+    resume: '恢复',
+    swap: '换机',
+    close: '闭环结束',
+    retryClose: '重试闭环',
+    ffAll: '全部',
+    ffReady: '在线就绪',
+    ffIssue: '异常/低电',
+    ffOffline: '离线',
+    ffRevoked: '已吊销',
+    fleetSearchPlaceholder: '按设备 ID 或型号搜索…',
+    noMatchingHeadsets: '没有符合筛选条件的头显。',
     thDev: '设备',
+    thProfile: '型号',
     thRegStatus: '注册状态',
     thOnline: '在线',
     thTracking: '定位',
@@ -220,54 +652,80 @@ const I18N = {
     online: '在线',
     offline: '离线',
     revoke: '吊销',
-    hLaunch: '快捷发券与开演',
-    localeDefault: '设备默认语言',
-    seatsPlaceholder: 'hd_1,hd_2 或 hd_1:zh-CN,hd_2:en',
-    fillOnline: '填入在线设备',
-    launchBtn: '发券并开演',
-    launchErrMissing: '请选择区域、卡带并填写设备 ID',
-    launchedMsg: '已启动场次 {id}',
-    errorPrefix: '错误：{msg}',
-    hSessions: '场次列表',
-    thSession: '场次',
-    thSesStatus: '状态',
-    thZone: '区域 / 语言',
-    thSeats: '席位',
-    thSwaps: '换机',
-    thSesActions: '操作',
-    seatWord: '座',
-    start: '开演',
-    abort: '中止',
-    pause: '暂停',
-    resume: '恢复',
-    swap: '换机',
-    close: '闭环结束',
-    retryClose: '重试闭环',
+    deviceEstop: '单机急停',
+    clearEstop: '解除急停',
+    hZones: '物理空间区',
+    hCartridges: '体验卡带库',
+    zoneUsage: '占用 {used}/{cap}',
+    zoneEstop: '区域急停',
+    noZones: '暂无已配置空间区',
+    noCartridges: '暂无已注册卡带',
+    playersFmt: '{min}–{max} 人',
+    durationFmt: '{s}s',
     hLatches: '安全急停闩锁',
+    optScopeZone: '区域 (zone)',
+    optScopeDevice: '单机 (device)',
+    latchReasonPlaceholder: '急停原因（如 manual_check）',
+    btnCreateLatch: '下发急停',
     thLatch: '闩锁',
     thScope: '作用域',
     thTarget: '目标',
     thActive: '生效中',
     thReason: '原因',
+    thLatchUpdated: '更新时间',
     thLatchAction: '操作',
     clear: '解除',
     yes: '是',
     no: '否',
+    noLatches: '当前无安全闩锁记录。',
     hClosures: '闭环账本（追加式不可篡改）',
+    cfAll: '全部',
+    cfCompleted: '已完成',
+    cfAborted: '已中止',
+    cfFaulted: '故障结束',
+    exportCsv: '导出 CSV',
+    csvExported: '已导出 {n} 条闭环记录',
     thRecord: '记录 ID',
     thClSession: '场次',
+    thClExp: '体验',
+    thClZone: '区域',
     thOutcome: '结果',
     thDevices: '参与设备',
-    thClSwaps: '换机次数',
+    thClSwaps: '换机',
     thStarted: '开始时间',
     thEnded: '结束时间',
-    confirmRevoke: '确认吊销头显 {id} 吗？',
-    confirmClearEstop: '确认解除全场急停吗？',
-    confirmEstop1: '确认触发【全场紧急停止】吗？',
-    confirmEstop2: '再次确认：立即停止全部活跃头显？',
-    promptSeatIndex: '请输入要更换的席位编号（seatIndex）：',
-    promptFromDev: '请输入原设备 ID（fromDeviceId）：',
-    promptToDev: '请输入替换设备 ID（toDeviceId）：',
+    thFault: '故障摘要',
+    noClosures: '暂无符合筛选条件的闭环记录。',
+    swapModalTitle: '热换机（保留席位进度）',
+    lblSwapSeat: '选择要更换的席位',
+    lblSwapTo: '选择空闲就绪替换机',
+    lblSwapReason: '换机原因',
+    swapEmptyHint: '当前没有可用的空闲就绪备用头显',
+    btnCancel: '取消',
+    btnSwapSubmit: '确认换机',
+    swapDone: '已将 {from} 替换为 {to}',
+    confirmTitleEstop: '触发全场紧急停止',
+    confirmBodyEstop: '将立即向全部活跃头显下发急停遮罩，且需人工显式解除。',
+    confirmCheckEstop: '我确认立即停止全部活跃头显',
+    confirmBtnEstop: '立即全场急停',
+    confirmTitleClearEstop: '解除全场急停',
+    confirmBodyClearEstop: '解除后将允许恢复开演或重新发券。确认解除？',
+    confirmBtnClear: '确认解除',
+    confirmTitleRevoke: '吊销头显 {id}',
+    confirmBodyRevoke: '吊销后将立即撤销其控制面与 UDP 安全帧权限，无法继续接入。',
+    confirmBtnRevoke: '确认吊销',
+    confirmTitleZoneEstop: '区域急停：{id}',
+    confirmBodyZoneEstop: '将对该区域内所有活跃头显下发急停并阻断新开演。',
+    confirmTitleDevEstop: '单机急停：{id}',
+    confirmBodyDevEstop: '将对该头显下发急停遮罩并阻断开演。',
+    confirmBtnStop: '确认急停',
+    toastOk: '操作已执行',
+    swapReasons: {
+      low_battery: '电量过低 (low_battery)',
+      tracking_issue: '定位异常 (tracking_issue)',
+      hardware_fault: '硬件故障 (hardware_fault)',
+      operator_swap: '运营换机 (operator_swap)',
+    },
     enums: {
       active: '启用',
       revoked: '已吊销',
@@ -294,40 +752,89 @@ const I18N = {
       device: '单机',
       local_stage: '独立站位',
       shared_venue_origin: '共享原点',
+      interactive: '强交互',
+      passive: '被动观影',
     },
   },
   'en': {
     pageTitle: 'SpatialCue Edge Host',
     brandTitle: 'SpatialCue Edge Host',
-    loginDesc: 'Enter operator token to unlock local console.',
+    loginDesc: 'Enter operator token to unlock local offline console.',
     tokPlaceholder: 'Operator token',
     signIn: 'Sign in',
     epochBadge: 'epoch {n}',
-    countBadge: '{n} headsets',
-    poseBadge: '{n} live poses',
+    onlineBadge: 'Online {on}/{total}',
+    activeBadge: 'Active {n}',
+    alertBadge: 'Alerts {n}',
     refresh: 'Refresh',
     estopTrigger: 'Venue E-Stop',
     estopClear: 'Clear Venue E-Stop',
     circuitBanner: 'LEDGER WRITE CIRCUIT OPEN: {reason}',
-    hRadar: 'Live Spatial Floor Radar',
+    latchBanner: '{n} active safety latch(es) in effect.',
+    viewLatches: 'View Latches',
+    tabOps: 'Live Ops',
+    tabFleet: 'Fleet',
+    tabCatalog: 'Zones & Cartridges',
+    tabLedger: 'Ledger & Safety',
+    hRadar: 'Live Spatial Radar',
+    radarAutoFollow: 'Auto-follow active zone',
+    poseBadge: '{n} live poses',
     legReady: '● ready',
     legWarn: '● degraded/stale / ≤1.5m',
     legLost: '● lost / ≤0.9m',
     radarInfo: 'grid 1m · {w}m×{d}m{zone}',
     radarWaiting: 'Waiting for binary UDP DevicePoseFrames...',
+    radarInspectHint: 'Click a headset dot to inspect or add to seat',
+    radarInspectLine: '{id} · {bat}% · {track} · {mode} g{gen}',
+    addSeat: 'Add Seat',
     staleSuffix: ' (stale)',
-    hRoom: 'Live Tier 1 Room State',
-    roomEmpty: 'No active session room.',
-    roomMeta: 'Room {id} · {state} · elapsed {ms} ms · {bytes} B',
+    hLaunch: 'Quick Grant & Launch',
+    localeDefault: 'Device default locale',
+    localeShortDefault: 'Default',
+    seatPickerLabel: 'Pick idle ready headsets (ordered by click)',
+    seatSelBadge: '{n} selected',
+    selectAllReady: 'All Idle',
+    clearSeats: 'Clear',
+    noHeadsetsEnrolled: 'No enrolled headsets',
+    busyTag: 'busy',
+    offlineTag: 'offline',
+    notReadyTag: 'unready',
+    revokedTag: 'revoked',
+    latchedTag: 'estop',
+    launchBtn: 'Issue Grant & Launch',
+    launchErrMissing: 'Select zone, cartridge, and at least 1 headset',
+    launchedMsg: 'Launched {id}',
+    errorPrefix: 'Error: {msg}',
+    hActiveSessions: 'Active Sessions',
+    noActiveSessions: 'No active sessions. Pick idle headsets above to launch.',
+    roomDrawerTitle: 'Tier 1 Live Room',
+    roomMeta: '{id} · {state} · {ms} ms · {bytes} B',
     roomRunning: 'running',
     roomPaused: 'paused/staging',
-    roomEntities: 'Entities:',
-    roomEntitiesEmpty: 'Entities: (none)',
+    roomEntities: 'Entities (CAS):',
+    roomEntitiesEmpty: 'Entities (CAS): (none)',
     roomKV: 'KV Blackboard:',
     roomKVEmpty: 'KV Blackboard: (empty)',
     roomUnavailable: 'Room unavailable: {err}',
-    hHeadsets: 'Headsets',
+    inspectRoom: 'Room',
+    seatWord: 'seat',
+    swapCount: 'swaps {n}',
+    start: 'Start',
+    abort: 'Abort',
+    pause: 'Pause',
+    resume: 'Resume',
+    swap: 'Swap',
+    close: 'Close',
+    retryClose: 'Retry Close',
+    ffAll: 'All',
+    ffReady: 'Online Ready',
+    ffIssue: 'Issues / Low Bat',
+    ffOffline: 'Offline',
+    ffRevoked: 'Revoked',
+    fleetSearchPlaceholder: 'Search deviceId or profile...',
+    noMatchingHeadsets: 'No headsets match the current filter.',
     thDev: 'Device',
+    thProfile: 'Profile',
     thRegStatus: 'Status',
     thOnline: 'Online',
     thTracking: 'Tracking',
@@ -339,54 +846,80 @@ const I18N = {
     online: 'online',
     offline: 'offline',
     revoke: 'Revoke',
-    hLaunch: 'Quick Grant & Launch',
-    localeDefault: 'Device default locale',
-    seatsPlaceholder: 'hd_1,hd_2 or hd_1:zh-CN,hd_2:en',
-    fillOnline: 'Fill Online',
-    launchBtn: 'Issue Grant & Launch',
-    launchErrMissing: 'Select zone, cartridge, and device IDs',
-    launchedMsg: 'Launched {id}',
-    errorPrefix: 'Error: {msg}',
-    hSessions: 'Sessions',
-    thSession: 'Session',
-    thSesStatus: 'Status',
-    thZone: 'Zone / Locale',
-    thSeats: 'Seats',
-    thSwaps: 'Swaps',
-    thSesActions: 'Actions',
-    seatWord: 'seat',
-    start: 'Start',
-    abort: 'Abort',
-    pause: 'Pause',
-    resume: 'Resume',
-    swap: 'Swap',
-    close: 'Close',
-    retryClose: 'Retry Close',
+    deviceEstop: 'E-Stop',
+    clearEstop: 'Clear Stop',
+    hZones: 'Space Zones',
+    hCartridges: 'Cartridge Library',
+    zoneUsage: 'Used {used}/{cap}',
+    zoneEstop: 'Zone E-Stop',
+    noZones: 'No space zones configured',
+    noCartridges: 'No cartridges registered',
+    playersFmt: '{min}–{max} players',
+    durationFmt: '{s}s',
     hLatches: 'Safety Latches',
+    optScopeZone: 'zone',
+    optScopeDevice: 'device',
+    latchReasonPlaceholder: 'Reason (e.g. manual_check)',
+    btnCreateLatch: 'Trigger Stop',
     thLatch: 'Latch',
     thScope: 'Scope',
     thTarget: 'Target',
     thActive: 'Active',
     thReason: 'Reason',
+    thLatchUpdated: 'Updated',
     thLatchAction: 'Action',
     clear: 'Clear',
     yes: 'YES',
     no: 'no',
+    noLatches: 'No safety latches recorded.',
     hClosures: 'Closure Ledger (Append-Only)',
+    cfAll: 'All',
+    cfCompleted: 'Completed',
+    cfAborted: 'Aborted',
+    cfFaulted: 'Faulted',
+    exportCsv: 'Export CSV',
+    csvExported: 'Exported {n} closure record(s)',
     thRecord: 'Record',
     thClSession: 'Session',
+    thClExp: 'Experience',
+    thClZone: 'Zone',
     thOutcome: 'Outcome',
     thDevices: 'Devices',
     thClSwaps: 'Swaps',
     thStarted: 'Started',
     thEnded: 'Ended',
-    confirmRevoke: 'Revoke headset {id}?',
-    confirmClearEstop: 'Clear venue E-Stop?',
-    confirmEstop1: 'TRIGGER VENUE-WIDE EMERGENCY STOP?',
-    confirmEstop2: 'Confirm again: stop ALL active headsets immediately?',
-    promptSeatIndex: 'Seat index to swap:',
-    promptFromDev: 'From deviceId:',
-    promptToDev: 'Replacement deviceId:',
+    thFault: 'Fault Summary',
+    noClosures: 'No closure records match the filter.',
+    swapModalTitle: 'Hot-Swap Seat (Preserves Progress)',
+    lblSwapSeat: 'Select seat to replace',
+    lblSwapTo: 'Select idle ready replacement',
+    lblSwapReason: 'Reason',
+    swapEmptyHint: 'No idle ready spare headset available right now',
+    btnCancel: 'Cancel',
+    btnSwapSubmit: 'Confirm Swap',
+    swapDone: 'Swapped {from} -> {to}',
+    confirmTitleEstop: 'Trigger Venue-Wide E-Stop',
+    confirmBodyEstop: 'Immediately displays E-Stop overlay on all active headsets until manually cleared.',
+    confirmCheckEstop: 'I confirm stopping ALL active headsets immediately',
+    confirmBtnEstop: 'Trigger Venue E-Stop',
+    confirmTitleClearEstop: 'Clear Venue E-Stop',
+    confirmBodyClearEstop: 'Resumes normal launch and session operations. Confirm clear?',
+    confirmBtnClear: 'Confirm Clear',
+    confirmTitleRevoke: 'Revoke headset {id}',
+    confirmBodyRevoke: 'Immediately revokes control-plane and UDP safety permissions.',
+    confirmBtnRevoke: 'Confirm Revoke',
+    confirmTitleZoneEstop: 'Zone E-Stop: {id}',
+    confirmBodyZoneEstop: 'Stops active headsets in this zone and blocks new launches.',
+    confirmTitleDevEstop: 'Device E-Stop: {id}',
+    confirmBodyDevEstop: 'Forces E-Stop overlay on this headset and blocks launch.',
+    confirmBtnStop: 'Confirm Stop',
+    toastOk: 'Action completed',
+    swapReasons: {
+      low_battery: 'low_battery',
+      tracking_issue: 'tracking_issue',
+      hardware_fault: 'hardware_fault',
+      operator_swap: 'operator_swap',
+    },
     enums: {
       active: 'active',
       revoked: 'revoked',
@@ -413,40 +946,54 @@ const I18N = {
       device: 'device',
       local_stage: 'local_stage',
       shared_venue_origin: 'shared_venue_origin',
+      interactive: 'interactive',
+      passive: 'passive',
     },
   },
 };
 
+const ACTIVE_STATUSES = new Set(['staging', 'ready_barrier', 'running', 'paused', 'ending']);
+const TABS = ['ops', 'fleet', 'catalog', 'ledger'];
+
+function readLS(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch (_) { return fallback; }
+}
+function writeLS(key, val) {
+  try { localStorage.setItem(key, val); } catch (_) {}
+}
+
 function detectInitialLang() {
-  try {
-    const saved = localStorage.getItem('sc_lang');
-    if (saved === 'zh-CN' || saved === 'en') return saved;
-  } catch (_) {}
-  const nav = (navigator.language || '').toLowerCase();
-  return nav.startsWith('zh') ? 'zh-CN' : 'en';
+  const saved = readLS('sc_lang', '');
+  if (saved === 'zh-CN' || saved === 'en') return saved;
+  return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+function detectInitialTab() {
+  const saved = readLS('sc_tab', 'ops');
+  return TABS.includes(saved) ? saved : 'ops';
 }
 
 let lang = detectInitialLang();
+let activeTab = detectInitialTab();
+let fleetFilter = 'all';
+let closureFilter = 'all';
 let lastData = null;
 let lastRoomSnap = null;
 let lastRoomErr = null;
-let lastRoomHasSession = false;
+let lastRoomSessionId = '';
+let inspectedDeviceId = '';
+let inspectedSessionId = '';
+let selectedSeats = [];
+let lastSelectedSeatsSig = '';
+let lastLatchTargetScope = '';
+let lastLatchTargetsSig = '';
+let lastRenderedDots = [];
 let launchMsgState = null;
 let pollTimer = null;
 let refreshInFlight = false;
-
-function startPolling() {
-  if (pollTimer === null) {
-    pollTimer = setInterval(refresh, 500);
-  }
-}
-
-function stopPolling() {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-}
+let toastTimer = null;
+let swapSessionId = '';
+let confirmAction = null;
 
 function t(key, params = {}) {
   const dict = I18N[lang] || I18N.en;
@@ -463,6 +1010,18 @@ function tEnum(val) {
   return dict.enums[val] || val;
 }
 
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function setHTML(id, html) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (el._lastHtml === html) return;
+  el._lastHtml = html;
+  el.innerHTML = html;
+}
+
 function cartTitle(c) {
   if (!c) return '';
   const lt = c.localizedTitles || {};
@@ -470,69 +1029,78 @@ function cartTitle(c) {
   return lt[lang] || lt[base] || c.title || '';
 }
 
-function applyStaticI18n() {
-  document.documentElement.lang = lang;
-  document.title = t('pageTitle');
-  const map = {
-    loginTitle: 'brandTitle', loginDesc: 'loginDesc', loginBtn: 'signIn',
-    appTitle: 'brandTitle', refreshBtn: 'refresh',
-    hRadar: 'hRadar', legReady: 'legReady', legWarn: 'legWarn', legLost: 'legLost',
-    hRoom: 'hRoom', hHeadsets: 'hHeadsets',
-    thDev: 'thDev', thRegStatus: 'thRegStatus', thOnline: 'thOnline', thTracking: 'thTracking',
-    thNetwork: 'thNetwork', thBattery: 'thBattery', thDesired: 'thDesired', thObserved: 'thObserved', thDevAction: 'thDevAction',
-    hLaunch: 'hLaunch', fillOnlineBtn: 'fillOnline', launchBtn: 'launchBtn',
-    hSessions: 'hSessions', thSession: 'thSession', thSesStatus: 'thSesStatus', thZone: 'thZone', thSeats: 'thSeats', thSwaps: 'thSwaps', thSesActions: 'thSesActions',
-    hLatches: 'hLatches', thLatch: 'thLatch', thScope: 'thScope', thTarget: 'thTarget', thActive: 'thActive', thReason: 'thReason', thLatchAction: 'thLatchAction',
-    hClosures: 'hClosures', thRecord: 'thRecord', thClSession: 'thClSession', thOutcome: 'thOutcome', thDevices: 'thDevices', thClSwaps: 'thClSwaps', thStarted: 'thStarted', thEnded: 'thEnded',
-  };
-  for (const [id, key] of Object.entries(map)) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = t(key);
-  }
-  document.getElementById('tok').placeholder = t('tokPlaceholder');
-  document.getElementById('launchSeats').placeholder = t('seatsPlaceholder');
-  document.getElementById('langSel').value = lang;
-  document.getElementById('loginLangSel').value = lang;
-  const locSel = document.getElementById('launchLocale');
-  if (locSel && locSel.options.length > 0) {
-    locSel.options[0].textContent = t('localeDefault');
-  }
-  updateLaunchMsg();
+function fmtBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
 }
 
-function updateLaunchMsg() {
-  const el = document.getElementById('launchMsg');
-  if (!el) return;
-  if (!launchMsgState) { el.textContent = ''; return; }
-  el.textContent = t(launchMsgState.key, launchMsgState.params);
+function fmtTimeShort(rfc) {
+  if (!rfc) return '-';
+  const d = new Date(rfc);
+  if (Number.isNaN(d.getTime())) return rfc;
+  return d.toISOString().replace('T', ' ').slice(0, 19);
 }
 
-function rebuildDropdowns(ov, forceTextUpdate = false) {
-  const zSel = document.getElementById('launchZone');
-  if (forceTextUpdate || !zSel.dataset.loaded || zSel.options.length !== ov.zones.length) {
-    const prevZ = zSel.value;
-    zSel.innerHTML = ov.zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)} (${esc(tEnum(z.anchorCapability))})</option>`).join('');
-    if (prevZ && ov.zones.some(z => z.zoneId === prevZ)) zSel.value = prevZ;
-    zSel.dataset.loaded = '1';
-  }
-  const cSel = document.getElementById('launchCart');
-  if (forceTextUpdate || !cSel.dataset.loaded || cSel.options.length !== ov.cartridges.length) {
-    const prevC = cSel.value;
-    cSel.innerHTML = ov.cartridges.map(c => `<option value="${esc(c.manifestHash)}">${esc(cartTitle(c))} (${esc(c.releaseId)})</option>`).join('');
-    if (prevC && ov.cartridges.some(c => c.manifestHash === prevC)) cSel.value = prevC;
-    cSel.dataset.loaded = '1';
-  }
+function showToast(msg, kind = 'info') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = kind === 'err' ? 'err' : (kind === 'ok' ? 'ok' : '');
+  el.classList.remove('hidden');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3500);
 }
 
-function setLang(next) {
-  if (next !== 'zh-CN' && next !== 'en') return;
-  lang = next;
-  try { localStorage.setItem('sc_lang', lang); } catch (_) {}
-  applyStaticI18n();
-  if (lastData) {
-    rebuildDropdowns(lastData, true);
-    render(lastData);
-    renderRoomText();
+function getActiveSessions(ov) {
+  return (ov.sessions || []).filter(s => ACTIVE_STATUSES.has(s.status));
+}
+
+function getBusyDeviceSet(ov) {
+  const busy = new Map();
+  for (const s of getActiveSessions(ov)) {
+    for (const seat of s.seats || []) {
+      busy.set(seat.deviceId, s.sessionId);
+    }
+  }
+  return busy;
+}
+
+function isHeadsetLatched(ov, deviceId) {
+  return (ov.latches || []).some(l => l.active && (l.scope === 'venue' || (l.scope === 'device' && l.targetId === deviceId)));
+}
+
+function isHeadsetIdleReady(ov, h, busyMap) {
+  if (!h || h.registration.status !== 'active' || !h.online) return false;
+  if (busyMap.has(h.registration.deviceId)) return false;
+  if (isHeadsetLatched(ov, h.registration.deviceId)) return false;
+  const tel = h.telemetry || {};
+  return tel.trackingHealth === 'ready';
+}
+
+function statusBadgeClass(status) {
+  if (status === 'running' || status === 'completed' || status === 'ready' || status === 'active' || status === 'ok') return 'ok';
+  if (status === 'staging' || status === 'ready_barrier' || status === 'paused' || status === 'degraded' || status === 'ending') return 'warn';
+  if (status === 'fault' || status === 'faulted' || status === 'lost' || status === 'loss_high' || status === 'emergency_stop' || status === 'revoked') return 'bad';
+  if (status === 'closed') return 'info';
+  return 'muted';
+}
+
+function batteryBadgeClass(pct) {
+  if (pct == null) return 'muted';
+  if (pct < 20) return 'bad';
+  if (pct < 40) return 'warn';
+  return 'ok';
+}
+
+function startPolling() {
+  if (pollTimer === null) pollTimer = setInterval(refresh, 500);
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
   }
 }
 
@@ -546,7 +1114,7 @@ async function api(path, method = 'GET', body = null) {
   if (res.status === 401) {
     stopPolling();
     document.getElementById('app').classList.add('hidden');
-    document.getElementById('loginBox').classList.remove('hidden');
+    document.getElementById('loginWrap').classList.remove('hidden');
     throw new Error('unauthorized');
   }
   const txt = await res.text();
@@ -560,7 +1128,7 @@ async function login() {
   errEl.textContent = '';
   try {
     await api('/api/v1/auth/login', 'POST', { token: document.getElementById('tok').value });
-    document.getElementById('loginBox').classList.add('hidden');
+    document.getElementById('loginWrap').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     await refresh();
   } catch (e) {
@@ -568,8 +1136,137 @@ async function login() {
   }
 }
 
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function applyStaticI18n() {
+  document.documentElement.lang = lang;
+  document.title = t('pageTitle');
+  const map = {
+    loginTitle: 'brandTitle', loginDesc: 'loginDesc', loginBtn: 'signIn',
+    appTitle: 'brandTitle', refreshBtn: 'refresh', latchBannerBtn: 'viewLatches',
+    'tabLabel-ops': 'tabOps', 'tabLabel-fleet': 'tabFleet', 'tabLabel-catalog': 'tabCatalog', 'tabLabel-ledger': 'tabLedger',
+    hRadar: 'hRadar', legReady: 'legReady', legWarn: 'legWarn', legLost: 'legLost',
+    hLaunch: 'hLaunch', seatPickerLabel: 'seatPickerLabel', btnSelectAllReady: 'selectAllReady', btnClearSeats: 'clearSeats', launchBtn: 'launchBtn',
+    hActiveSessions: 'hActiveSessions', roomDrawerTitle: 'roomDrawerTitle',
+    'ff-all': 'ffAll', 'ff-ready': 'ffReady', 'ff-issue': 'ffIssue', 'ff-offline': 'ffOffline', 'ff-revoked': 'ffRevoked',
+    thDev: 'thDev', thProfile: 'thProfile', thRegStatus: 'thRegStatus', thOnline: 'thOnline', thTracking: 'thTracking',
+    thNetwork: 'thNetwork', thBattery: 'thBattery', thDesired: 'thDesired', thObserved: 'thObserved', thDevAction: 'thDevAction',
+    hZones: 'hZones', hCartridges: 'hCartridges',
+    hLatches: 'hLatches', optScopeZone: 'optScopeZone', optScopeDevice: 'optScopeDevice', btnCreateLatch: 'btnCreateLatch',
+    thLatch: 'thLatch', thScope: 'thScope', thTarget: 'thTarget', thActive: 'thActive', thReason: 'thReason', thLatchUpdated: 'thLatchUpdated', thLatchAction: 'thLatchAction',
+    hClosures: 'hClosures', 'cf-all': 'cfAll', 'cf-completed': 'cfCompleted', 'cf-aborted': 'cfAborted', 'cf-faulted': 'cfFaulted', btnExportCsv: 'exportCsv',
+    thRecord: 'thRecord', thClSession: 'thClSession', thClExp: 'thClExp', thClZone: 'thClZone', thOutcome: 'thOutcome',
+    thDevices: 'thDevices', thClSwaps: 'thClSwaps', thStarted: 'thStarted', thEnded: 'thEnded', thFault: 'thFault',
+    swapModalTitle: 'swapModalTitle', lblSwapSeat: 'lblSwapSeat', lblSwapTo: 'lblSwapTo', lblSwapReason: 'lblSwapReason',
+    swapEmptyHint: 'swapEmptyHint', btnSwapCancel: 'btnCancel', btnSwapSubmit: 'btnSwapSubmit', btnConfirmCancel: 'btnCancel',
+  };
+  for (const [id, key] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = t(key);
+  }
+  document.getElementById('tok').placeholder = t('tokPlaceholder');
+  document.getElementById('fleetSearch').placeholder = t('fleetSearchPlaceholder');
+  document.getElementById('latchReasonInput').placeholder = t('latchReasonPlaceholder');
+  document.getElementById('langSel').value = lang;
+  document.getElementById('loginLangSel').value = lang;
+
+  const locSel = document.getElementById('launchLocale');
+  if (locSel && locSel.options.length > 0) locSel.options[0].textContent = t('localeDefault');
+
+  const reasonSel = document.getElementById('swapReasonSel');
+  const prevReason = reasonSel.value;
+  const rDict = (I18N[lang] || I18N.en).swapReasons;
+  reasonSel.innerHTML = Object.entries(rDict).map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`).join('');
+  if (prevReason && rDict[prevReason]) reasonSel.value = prevReason;
+
+  updateLaunchMsg();
+}
+
+function updateLaunchMsg() {
+  const el = document.getElementById('launchMsg');
+  if (!el) return;
+  if (!launchMsgState) { el.textContent = ''; el.className = ''; return; }
+  el.textContent = t(launchMsgState.key, launchMsgState.params);
+  el.className = launchMsgState.kind || '';
+}
+
+function applyTabUI() {
+  for (const tab of TABS) {
+    document.getElementById('tab-' + tab).classList.toggle('hidden', tab !== activeTab);
+    document.getElementById('tabBtn-' + tab).classList.toggle('active', tab === activeTab);
+  }
+  if (activeTab === 'ops' && lastData) {
+    drawRadar(lastData);
+  }
+}
+
+function gotoTab(tab) {
+  if (!TABS.includes(tab)) return;
+  activeTab = tab;
+  writeLS('sc_tab', tab);
+  applyTabUI();
+  if (lastData) render(lastData);
+}
+
+function setLang(next) {
+  if (next !== 'zh-CN' && next !== 'en') return;
+  lang = next;
+  writeLS('sc_lang', lang);
+  lastSelectedSeatsSig = '';
+  applyStaticI18n();
+  if (lastData) {
+    rebuildSelects(lastData, true);
+    render(lastData);
+    renderRoomDrawer();
+  }
+}
+
+function rebuildSelects(ov, forceText = false) {
+  const zones = ov.zones || [];
+  const carts = ov.cartridges || [];
+
+  const zSel = document.getElementById('launchZone');
+  if (forceText || !zSel.dataset.loaded || zSel.options.length !== zones.length) {
+    const prevZ = zSel.value;
+    zSel.innerHTML = zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)} (${esc(tEnum(z.anchorCapability))})</option>`).join('');
+    if (prevZ && zones.some(z => z.zoneId === prevZ)) {
+      zSel.value = prevZ;
+    } else {
+      const shared = zones.find(z => z.anchorCapability === 'shared_venue_origin');
+      if (shared) zSel.value = shared.zoneId;
+    }
+    zSel.dataset.loaded = '1';
+  }
+
+  const rSel = document.getElementById('radarZoneSel');
+  if (forceText || !rSel.dataset.loaded || rSel.options.length !== zones.length + 1) {
+    const prevR = rSel.value;
+    rSel.innerHTML = `<option value="">${esc(t('radarAutoFollow'))}</option>` +
+      zones.map(z => `<option value="${esc(z.zoneId)}">${esc(z.label)}</option>`).join('');
+    if (prevR && zones.some(z => z.zoneId === prevR)) rSel.value = prevR;
+    rSel.dataset.loaded = '1';
+  }
+
+  const cSel = document.getElementById('launchCart');
+  if (forceText || !cSel.dataset.loaded || cSel.options.length !== carts.length) {
+    const prevC = cSel.value;
+    cSel.innerHTML = carts.map(c => `<option value="${esc(c.manifestHash)}">${esc(cartTitle(c))} (${esc(c.releaseId)})</option>`).join('');
+    if (prevC && carts.some(c => c.manifestHash === prevC)) cSel.value = prevC;
+    cSel.dataset.loaded = '1';
+  }
+
+  // Latch target dropdown (preserve user selection across 500ms polls)
+  const scope = document.getElementById('latchScopeSel').value;
+  const targets = scope === 'zone'
+    ? zones.map(z => ({ id: z.zoneId, label: `${z.label} (${z.zoneId})` }))
+    : (ov.headsets || []).filter(h => h.registration.status === 'active').map(h => ({ id: h.registration.deviceId, label: h.registration.deviceId }));
+  const sig = scope + ':' + lang + ':' + targets.map(x => x.id).join(',');
+  if (forceText || scope !== lastLatchTargetScope || sig !== lastLatchTargetsSig) {
+    const tSel = document.getElementById('latchTargetSel');
+    const prevT = tSel.value;
+    tSel.innerHTML = targets.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
+    if (prevT && targets.some(x => x.id === prevT)) tSel.value = prevT;
+    lastLatchTargetScope = scope;
+    lastLatchTargetsSig = sig;
+  }
 }
 
 function drawRadar(ov) {
@@ -577,14 +1274,19 @@ function drawRadar(ov) {
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#0b1220';
+  ctx.fillStyle = '#090f1d';
   ctx.fillRect(0, 0, W, H);
 
   let spanW = 8, spanD = 8;
-  const activeSes = (ov.sessions || []).find(s => s.status === 'running' || s.status === 'paused' || s.status === 'staging');
-  const zone = activeSes ? (ov.zones || []).find(z => z.zoneId === activeSes.zoneId) : (ov.zones || []).find(z => z.anchorCapability === 'shared_venue_origin') || (ov.zones || [])[0];
+  const forcedZoneId = document.getElementById('radarZoneSel').value;
+  const activeSes = getActiveSessions(ov)[0];
+  let zone = null;
+  if (forcedZoneId) zone = (ov.zones || []).find(z => z.zoneId === forcedZoneId);
+  if (!zone && activeSes) zone = (ov.zones || []).find(z => z.zoneId === activeSes.zoneId);
+  if (!zone) zone = (ov.zones || []).find(z => z.anchorCapability === 'shared_venue_origin') || (ov.zones || [])[0];
   if (zone) { spanW = Math.max(4, zone.widthM); spanD = Math.max(4, zone.depthM); }
-  const pad = 26;
+
+  const pad = 34;
   const scale = Math.min((W - pad * 2) / spanW, (H - pad * 2) / spanD);
   const cx = W / 2, cy = H / 2;
   const toX = x => cx + x * scale;
@@ -596,8 +1298,8 @@ function drawRadar(ov) {
     zone: zone ? ' (' + zone.zoneId + ')' : '',
   });
 
-  // 1m grid lines
-  ctx.strokeStyle = '#1e293b';
+  // 1m grid
+  ctx.strokeStyle = '#192338';
   ctx.lineWidth = 1;
   const halfW = spanW / 2, halfD = spanD / 2;
   for (let gx = Math.ceil(-halfW); gx <= Math.floor(halfW); gx++) {
@@ -607,34 +1309,38 @@ function drawRadar(ov) {
     ctx.beginPath(); ctx.moveTo(toX(-halfW), toY(gz)); ctx.lineTo(toX(halfW), toY(gz)); ctx.stroke();
   }
 
-  // Zone outline
+  // Zone boundary
   ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.6;
   ctx.strokeRect(toX(-halfW), toY(-halfD), spanW * scale, spanD * scale);
 
   // Origin crosshair
   ctx.strokeStyle = '#334155';
-  ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy); ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10); ctx.stroke();
 
   function drawLabel(text, x, y, align, color, font) {
     ctx.font = font;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
     const w = ctx.measureText(text).width;
-    const padX = 4;
-    const h = 16;
+    const padX = 5;
+    const h = 17;
     let bx = x - padX;
     if (align === 'right') bx = x - w - padX;
     else if (align === 'center') bx = x - w / 2 - padX;
-    ctx.fillStyle = 'rgba(11,18,32,0.86)';
+    ctx.fillStyle = 'rgba(9,15,29,0.9)';
     ctx.fillRect(bx, y - h / 2, w + padX * 2, h);
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
   }
 
-  const poses = ov.livePoses || [];
+  const allPoses = ov.livePoses || [];
+  const poses = (zone && zone.anchorCapability === 'shared_venue_origin' && forcedZoneId)
+    ? allPoses.filter(p => !p.trackingMapId || p.trackingMapId === zone.trackingMapId)
+    : allPoses;
+
   const linkLabels = [];
-  // Layer (a): proximity links for shared trackingMapId pairs
+  // Layer (a): proximity links
   for (let i = 0; i < poses.length; i++) {
     for (let j = i + 1; j < poses.length; j++) {
       const a = poses[i], b = poses[j];
@@ -645,44 +1351,51 @@ function drawRadar(ov) {
       if (dist <= 1.5) {
         const col = dist <= 0.9 ? '#ef4444' : '#f59e0b';
         ctx.strokeStyle = col;
-        ctx.lineWidth = dist <= 0.9 ? 2.5 : 1.5;
+        ctx.lineWidth = dist <= 0.9 ? 2.6 : 1.8;
         ctx.beginPath(); ctx.moveTo(toX(a.positionM.x), toY(a.positionM.z)); ctx.lineTo(toX(b.positionM.x), toY(b.positionM.z)); ctx.stroke();
         const mx = (toX(a.positionM.x) + toX(b.positionM.x)) / 2;
         const my = (toY(a.positionM.z) + toY(b.positionM.z)) / 2;
         if (Math.abs(segDx) >= Math.abs(segDz)) {
-          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx, y: my + 14, align: 'center', color: col, font: '11px ui-monospace,monospace' });
+          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx, y: my + 15, align: 'center', color: col, font: '11.5px ui-monospace,monospace' });
         } else {
-          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx + 12, y: my, align: 'left', color: col, font: '11px ui-monospace,monospace' });
+          linkLabels.push({ text: dist.toFixed(2) + 'm', x: mx + 12, y: my, align: 'left', color: col, font: '11.5px ui-monospace,monospace' });
         }
       }
     }
   }
 
-  // Layer (b): personal radius rings, heading arrows, and headset dots
+  // Layer (b): rings, clockwise heading arrows, and dots
+  lastRenderedDots = [];
   for (const p of poses) {
     const px = toX(p.positionM.x), py = toY(p.positionM.z);
+    lastRenderedDots.push({ deviceId: p.deviceId, x: px, y: py });
     let col = '#22c55e';
     if (p.trackingState === 'lost') col = '#ef4444';
     else if (p.stale || p.trackingState === 'degraded') col = '#f59e0b';
 
-    // Subtle 0.9m personal radius ring
+    if (p.deviceId === inspectedDeviceId) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 13, 0, Math.PI * 2); ctx.stroke();
+    }
+
     ctx.strokeStyle = col + '44';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(px, py, 0.9 * scale, 0, Math.PI * 2); ctx.stroke();
 
-    // Heading arrow (-Z forward when headingDeg == 0; clockwise +Y heading -> +X at 90 deg)
+    // Clockwise +Y heading (-Z forward when headingDeg == 0; +X when 90 deg)
     const rad = (p.headingDeg || 0) * Math.PI / 180;
     const dx = Math.sin(rad) * 18;
     const dy = -Math.cos(rad) * 18;
     ctx.strokeStyle = col;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + dx, py + dy); ctx.stroke();
 
     ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Layer (c): proximity link labels and neighbor-repelled headset labels on top
+  // Layer (c): labels on top with neighbor repulsion
   for (const lbl of linkLabels) {
     drawLabel(lbl.text, lbl.x, lbl.y, lbl.align, lbl.color, lbl.font);
   }
@@ -696,19 +1409,16 @@ function drawRadar(ov) {
       const dxm = p.positionM.x - q.positionM.x;
       const dzm = p.positionM.z - q.positionM.z;
       const d = Math.hypot(dxm, dzm);
-      if (d > 0 && d <= 2.2) {
-        rx += dxm / d;
-        ry += dzm / d;
-      }
+      if (d > 0 && d <= 2.2) { rx += dxm / d; ry += dzm / d; }
     }
-    let lx = px, ly = py + 16, align = 'center';
+    let lx = px, ly = py + 17, align = 'center';
     if (Math.hypot(rx, ry) >= 0.01) {
       if (Math.abs(rx) >= Math.abs(ry)) {
-        if (rx < 0) { lx = px - 10; ly = py; align = 'right'; }
-        else { lx = px + 10; ly = py; align = 'left'; }
+        if (rx < 0) { lx = px - 12; ly = py; align = 'right'; }
+        else { lx = px + 12; ly = py; align = 'left'; }
       } else {
-        if (ry < 0) { lx = px; ly = py - 24; align = 'center'; }
-        else { lx = px; ly = py + 16; align = 'center'; }
+        if (ry < 0) { lx = px; ly = py - 26; align = 'center'; }
+        else { lx = px; ly = py + 17; align = 'center'; }
       }
     }
     drawLabel(`${p.deviceId}${p.stale ? t('staleSuffix') : ''}`, lx, ly, align, '#f1f5f9', '12px ui-monospace,monospace');
@@ -717,23 +1427,168 @@ function drawRadar(ov) {
   ctx.textBaseline = 'alphabetic';
   if (!poses.length) {
     ctx.fillStyle = '#64748b';
-    ctx.font = '13px sans-serif';
+    ctx.font = '13.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(t('radarWaiting'), cx, cy + 4);
     ctx.textAlign = 'left';
   }
 }
 
-function renderRoomText() {
+function renderRadarInspectBar(ov) {
+  const txt = document.getElementById('radarInspectText');
+  const acts = document.getElementById('radarInspectActs');
+  if (!inspectedDeviceId) {
+    txt.textContent = t('radarInspectHint');
+    acts.innerHTML = '';
+    return;
+  }
+  const h = (ov.headsets || []).find(x => x.registration.deviceId === inspectedDeviceId);
+  if (!h) {
+    inspectedDeviceId = '';
+    txt.textContent = t('radarInspectHint');
+    acts.innerHTML = '';
+    return;
+  }
+  const busyMap = getBusyDeviceSet(ov);
+  const tel = h.telemetry || {};
+  const obs = h.observed || {};
+  txt.textContent = t('radarInspectLine', {
+    id: h.registration.deviceId,
+    bat: tel.batteryPercent ?? '-',
+    track: tEnum(tel.trackingHealth),
+    mode: tEnum(obs.mode),
+    gen: obs.appliedGeneration ?? 0,
+  });
+  let html = '';
+  if (isHeadsetIdleReady(ov, h, busyMap) && !selectedSeats.some(s => s.deviceId === h.registration.deviceId)) {
+    html += `<button class="sm primary" data-act="toggleSeat" data-id="${esc(h.registration.deviceId)}">${esc(t('addSeat'))}</button>`;
+  }
+  const devLatch = (ov.latches || []).find(l => l.scope === 'device' && l.targetId === h.registration.deviceId && l.active);
+  if (devLatch) {
+    html += `<button class="sm warn-btn" data-act="clearLatch" data-id="${esc(devLatch.latchId)}" data-scope="device" data-target="${esc(h.registration.deviceId)}">${esc(t('clearEstop'))}</button>`;
+  } else if (h.registration.status === 'active') {
+    html += `<button class="sm danger" data-act="confirmDeviceEstop" data-id="${esc(h.registration.deviceId)}">${esc(t('deviceEstop'))}</button>`;
+  }
+  setHTML('radarInspectActs', html);
+}
+
+function renderSeatPicker(ov) {
+  const busyMap = getBusyDeviceSet(ov);
+  const headsets = ov.headsets || [];
+  // Prune any selected seat that stopped being idle/ready
+  const validSet = new Set(headsets.filter(h => isHeadsetIdleReady(ov, h, busyMap)).map(h => h.registration.deviceId));
+  selectedSeats = selectedSeats.filter(s => validSet.has(s.deviceId));
+
+  let pickerHtml = '';
+  if (!headsets.length) {
+    pickerHtml = `<span style="color:var(--muted);font-size:12px">${esc(t('noHeadsetsEnrolled'))}</span>`;
+  } else {
+    pickerHtml = headsets.map(h => {
+      const id = h.registration.deviceId;
+      const ready = validSet.has(id);
+      const isSel = selectedSeats.some(s => s.deviceId === id);
+      let tag = '';
+      if (h.registration.status === 'revoked') tag = t('revokedTag');
+      else if (isHeadsetLatched(ov, id)) tag = t('latchedTag');
+      else if (busyMap.has(id)) tag = t('busyTag');
+      else if (!h.online) tag = t('offlineTag');
+      else if (!ready) tag = t('notReadyTag');
+      const cls = isSel ? 'seat-chip selected' : (ready ? 'seat-chip ready' : 'seat-chip disabled');
+      const bat = (h.telemetry && h.telemetry.batteryPercent != null) ? ` ${h.telemetry.batteryPercent}%` : '';
+      return `<button type="button" class="${cls}" ${ready ? `data-act="toggleSeat" data-id="${esc(id)}"` : 'disabled'}>` +
+        `<span class="dot"></span><span>${esc(id)}</span>` +
+        `<span style="opacity:0.75;font-size:11px">${esc(tag || bat)}</span></button>`;
+    }).join('');
+  }
+  setHTML('seatPicker', pickerHtml);
+
+  document.getElementById('seatSelBadge').textContent = t('seatSelBadge', { n: selectedSeats.length });
+
+  const sig = lang + ':' + selectedSeats.map(s => `${s.deviceId}:${s.locale}`).join(',');
+  if (sig !== lastSelectedSeatsSig) {
+    lastSelectedSeatsSig = sig;
+    const bar = document.getElementById('selectedSeatsBar');
+    bar.innerHTML = selectedSeats.map((s, idx) =>
+      `<div class="chosen-seat">
+        <span class="mono">#${idx} ${esc(s.deviceId)}</span>
+        <select data-seat-locale-idx="${idx}" aria-label="Seat locale">
+          <option value=""${s.locale === '' ? ' selected' : ''}>${esc(t('localeShortDefault'))}</option>
+          <option value="zh-CN"${s.locale === 'zh-CN' ? ' selected' : ''}>中文</option>
+          <option value="en"${s.locale === 'en' ? ' selected' : ''}>EN</option>
+        </select>
+        <button type="button" class="ghost sm" data-act="removeSeat" data-idx="${idx}" style="padding:0 4px">×</button>
+      </div>`
+    ).join('');
+  }
+}
+
+function renderActiveSessions(ov) {
+  const active = getActiveSessions(ov);
+  document.getElementById('activeCardCount').textContent = String(active.length);
+  if (!active.length) {
+    setHTML('activeSessionsList', `<div style="color:var(--muted);font-size:12.5px;padding:12px 4px">${esc(t('noActiveSessions'))}</div>`);
+    inspectedSessionId = '';
+    lastRoomSessionId = '';
+    lastRoomSnap = null;
+    document.getElementById('roomDrawer').classList.add('hidden');
+    return;
+  }
+  if (!active.some(s => s.sessionId === inspectedSessionId)) {
+    inspectedSessionId = active[0].sessionId;
+  }
+  const activeHtml = active.map(s => {
+    const seats = (s.seats || []).map(x => `#${x.seatIndex}:${x.deviceId}${x.locale ? '(' + x.locale + ')' : ''}`).join(', ');
+    const zoneTxt = s.locale ? `${s.zoneId} [${s.locale}]` : s.zoneId;
+    const isSel = s.sessionId === inspectedSessionId;
+    const sidEsc = esc(s.sessionId);
+    let acts = '';
+    if (s.status === 'staging' || s.status === 'ready_barrier') {
+      acts += `<button class="sm primary" data-act="post" data-path="/api/v1/sessions/${sidEsc}/start">${esc(t('start'))}</button>`;
+      acts += `<button class="sm danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/abort">${esc(t('abort'))}</button>`;
+    } else if (s.status === 'running') {
+      acts += `<button class="sm" data-act="post" data-path="/api/v1/sessions/${sidEsc}/pause">${esc(t('pause'))}</button>`;
+      acts += `<button class="sm" data-act="openSwap" data-sid="${sidEsc}">${esc(t('swap'))}</button>`;
+      acts += `<button class="sm danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('close'))}</button>`;
+    } else if (s.status === 'paused') {
+      acts += `<button class="sm primary" data-act="post" data-path="/api/v1/sessions/${sidEsc}/resume">${esc(t('resume'))}</button>`;
+      acts += `<button class="sm" data-act="openSwap" data-sid="${sidEsc}">${esc(t('swap'))}</button>`;
+      acts += `<button class="sm danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="aborted">${esc(t('close'))}</button>`;
+    } else if (s.status === 'ending') {
+      acts += `<button class="sm danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('retryClose'))}</button>`;
+    }
+    if (active.length > 1) {
+      acts += `<button class="sm ghost" data-act="inspectSession" data-sid="${sidEsc}">${esc(t('inspectRoom'))}</button>`;
+    }
+    const swapBadge = (s.swapHistory || []).length > 0
+      ? `<span class="badge warn num">${esc(t('swapCount', { n: s.swapHistory.length }))}</span>` : '';
+    return `<div class="ses-card${isSel ? ' selected' : ''}">
+      <div class="ses-top">
+        <span class="mono" style="font-weight:700">${sidEsc}</span>
+        <div class="row" style="gap:5px">
+          ${swapBadge}
+          <span class="badge ${statusBadgeClass(s.status)}">${esc(tEnum(s.status))}</span>
+        </div>
+      </div>
+      <div class="ses-meta">
+        <span>${esc(zoneTxt)}</span>
+        <span class="mono">${esc(seats)}</span>
+      </div>
+      <div class="ses-actions">${acts}</div>
+    </div>`;
+  }).join('');
+  setHTML('activeSessionsList', activeHtml);
+}
+
+function renderRoomDrawer() {
+  const drawer = document.getElementById('roomDrawer');
+  if (!inspectedSessionId) {
+    drawer.classList.add('hidden');
+    return;
+  }
+  drawer.classList.remove('hidden');
   const metaEl = document.getElementById('roomMeta');
   const entEl = document.getElementById('roomEntities');
   const kvEl = document.getElementById('roomKV');
-  if (!lastRoomHasSession) {
-    metaEl.textContent = t('roomEmpty');
-    entEl.textContent = '';
-    kvEl.textContent = '';
-    return;
-  }
   if (lastRoomErr) {
     metaEl.textContent = t('roomUnavailable', { err: lastRoomErr });
     entEl.textContent = '';
@@ -741,7 +1596,7 @@ function renderRoomText() {
     return;
   }
   const snap = lastRoomSnap;
-  if (!snap) return;
+  if (!snap || snap.sessionId !== inspectedSessionId) return;
   metaEl.textContent = t('roomMeta', {
     id: snap.sessionId,
     state: snap.running ? t('roomRunning') : t('roomPaused'),
@@ -759,31 +1614,253 @@ function renderRoomText() {
 }
 
 async function refreshRoom(ov) {
-  const ses = (ov.sessions || []).find(s => s.status === 'running' || s.status === 'paused' || s.status === 'staging');
-  if (!ses) {
-    lastRoomHasSession = false;
+  if (activeTab !== 'ops') return;
+  const active = getActiveSessions(ov);
+  if (!active.length || !inspectedSessionId) {
     lastRoomSnap = null;
     lastRoomErr = null;
-    renderRoomText();
+    lastRoomSessionId = '';
+    renderRoomDrawer();
     return;
   }
-  lastRoomHasSession = true;
+  const targetId = inspectedSessionId;
   try {
-    lastRoomSnap = await api('/api/v1/sessions/' + encodeURIComponent(ses.sessionId) + '/room');
+    lastRoomSnap = await api('/api/v1/sessions/' + encodeURIComponent(targetId) + '/room');
+    lastRoomSessionId = targetId;
     lastRoomErr = null;
   } catch (e) {
     lastRoomErr = e.message;
   }
-  renderRoomText();
+  renderRoomDrawer();
+}
+
+function renderFleet(ov) {
+  const q = (document.getElementById('fleetSearch').value || '').trim().toLowerCase();
+  const busyMap = getBusyDeviceSet(ov);
+  for (const key of ['all', 'ready', 'issue', 'offline', 'revoked']) {
+    document.getElementById('ff-' + key).classList.toggle('active', fleetFilter === key);
+  }
+  const rows = (ov.headsets || []).filter(h => {
+    const id = h.registration.deviceId;
+    const prof = h.registration.hardwareProfile || '';
+    if (q && !id.toLowerCase().includes(q) && !prof.toLowerCase().includes(q)) return false;
+    const tel = h.telemetry || {};
+    const hasIssue = h.registration.status === 'active' && (
+      isHeadsetLatched(ov, id) ||
+      (h.online && (tel.trackingHealth !== 'ready' || tel.networkHealth !== 'ok' || (tel.batteryPercent != null && tel.batteryPercent < 20)))
+    );
+    if (fleetFilter === 'ready') return h.registration.status === 'active' && h.online && tel.trackingHealth === 'ready' && !isHeadsetLatched(ov, id);
+    if (fleetFilter === 'issue') return hasIssue;
+    if (fleetFilter === 'offline') return h.registration.status === 'active' && !h.online;
+    if (fleetFilter === 'revoked') return h.registration.status === 'revoked';
+    return true;
+  });
+
+  if (!rows.length) {
+    setHTML('fleetBody', `<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:18px">${esc(t('noMatchingHeadsets'))}</td></tr>`);
+    return;
+  }
+  const fleetHtml = rows.map(h => {
+    const id = h.registration.deviceId;
+    const tel = h.telemetry || {};
+    const d = h.desired || {};
+    const o = h.observed || {};
+    const busySid = busyMap.get(id);
+    const devLatch = (ov.latches || []).find(l => l.scope === 'device' && l.targetId === id && l.active);
+    let acts = '';
+    if (h.registration.status === 'active') {
+      acts += devLatch
+        ? `<button class="sm warn-btn" data-act="clearLatch" data-id="${esc(devLatch.latchId)}" data-scope="device" data-target="${esc(id)}">${esc(t('clearEstop'))}</button> `
+        : `<button class="sm warn-btn" data-act="confirmDeviceEstop" data-id="${esc(id)}">${esc(t('deviceEstop'))}</button> `;
+      acts += `<button class="sm danger" data-act="confirmRevoke" data-id="${esc(id)}">${esc(t('revoke'))}</button>`;
+    } else {
+      acts = '-';
+    }
+    const batTxt = tel.batteryPercent != null ? tel.batteryPercent + '%' : '-';
+    return `<tr>
+      <td class="mono" style="font-weight:600">${esc(id)}${busySid ? ` <span class="badge info" style="font-size:10.5px">${esc(t('busyTag'))}</span>` : ''}</td>
+      <td class="mono" style="color:var(--muted)">${esc(h.registration.hardwareProfile)}</td>
+      <td><span class="badge ${statusBadgeClass(h.registration.status)}">${esc(tEnum(h.registration.status))}</span></td>
+      <td><span class="badge ${h.online ? 'ok' : 'bad'}">${esc(h.online ? t('online') : t('offline'))}</span></td>
+      <td><span class="badge ${statusBadgeClass(tel.trackingHealth)}">${esc(tEnum(tel.trackingHealth))}</span></td>
+      <td><span class="badge ${statusBadgeClass(tel.networkHealth)}">${esc(tEnum(tel.networkHealth))}</span></td>
+      <td><span class="badge ${batteryBadgeClass(tel.batteryPercent)} num">${esc(batTxt)}</span></td>
+      <td class="mono">${esc(tEnum(d.mode))} g${d.generation ?? 0}</td>
+      <td class="mono">${esc(tEnum(o.mode))} g${o.appliedGeneration ?? 0}</td>
+      <td>${acts}</td>
+    </tr>`;
+  }).join('');
+  setHTML('fleetBody', fleetHtml);
+}
+
+function renderCatalog(ov) {
+  const zones = ov.zones || [];
+  const carts = ov.cartridges || [];
+  const active = getActiveSessions(ov);
+  document.getElementById('zoneCountBadge').textContent = String(zones.length);
+  document.getElementById('cartCountBadge').textContent = String(carts.length);
+
+  const zHtml = !zones.length
+    ? `<div style="color:var(--muted);padding:10px">${esc(t('noZones'))}</div>`
+    : zones.map(z => {
+      const used = active.filter(s => s.zoneId === z.zoneId).reduce((acc, s) => acc + (s.seats || []).length, 0);
+      const pct = Math.min(100, Math.round((used / Math.max(1, z.maxConcurrentHeadsets)) * 100));
+      const zLatch = (ov.latches || []).find(l => l.scope === 'zone' && l.targetId === z.zoneId && l.active);
+      const btn = zLatch
+        ? `<button class="sm warn-btn" data-act="clearLatch" data-id="${esc(zLatch.latchId)}" data-scope="zone" data-target="${esc(z.zoneId)}">${esc(t('clearEstop'))}</button>`
+        : `<button class="sm danger" data-act="confirmZoneEstop" data-id="${esc(z.zoneId)}">${esc(t('zoneEstop'))}</button>`;
+      return `<div class="item-card">
+        <div class="item-top">
+          <div>
+            <strong>${esc(z.label)}</strong>
+            <span class="mono" style="color:var(--muted);margin-left:6px">${esc(z.zoneId)}</span>
+          </div>
+          <div class="row" style="gap:6px">
+            <span class="badge info">${esc(tEnum(z.anchorCapability))}</span>
+            ${btn}
+          </div>
+        </div>
+        <div class="item-meta num">
+          <span>${z.widthM.toFixed(1)}m × ${z.depthM.toFixed(1)}m</span>
+          ${z.trackingMapId ? `<span class="mono">${esc(z.trackingMapId)}</span>` : ''}
+          <span>${esc(t('zoneUsage', { used, cap: z.maxConcurrentHeadsets }))}</span>
+        </div>
+        <div class="cap-bar"><div class="cap-fill" style="width:${pct}%"></div></div>
+      </div>`;
+    }).join('');
+  setHTML('zonesList', zHtml);
+
+  const cHtml = !carts.length
+    ? `<div style="color:var(--muted);padding:10px">${esc(t('noCartridges'))}</div>`
+    : carts.map(c => {
+      const sr = c.spaceRequirement || {};
+      const totalBytes = (c.assets || []).reduce((acc, a) => acc + Number(a.bytes || 0), 0);
+      const locs = (c.supportedLocales || []).map(l => `<span class="badge info">${esc(l)}</span>`).join('');
+      const dispTitle = cartTitle(c);
+      const origSub = dispTitle !== c.title ? ` <span style="color:var(--dim);font-size:12px">(${esc(c.title)})</span>` : '';
+      return `<div class="item-card">
+        <div class="item-top">
+          <div><strong>${esc(dispTitle)}</strong>${origSub}</div>
+          <div class="row" style="gap:5px">
+            <span class="badge muted mono">${esc(c.experienceId)} / ${esc(c.releaseId)}</span>
+            <span class="badge ok">${esc(tEnum(c.interactionModel))}</span>
+          </div>
+        </div>
+        <div class="item-meta num">
+          <span>${esc(t('playersFmt', { min: sr.minPlayers, max: sr.maxPlayers }))}</span>
+          <span>≥ ${Number(sr.minWidthM || 0).toFixed(1)}m × ${Number(sr.minDepthM || 0).toFixed(1)}m</span>
+          <span>${esc(tEnum(sr.anchorRequirement))}</span>
+          <span>${esc(t('durationFmt', { s: c.nominalDurationSeconds }))}</span>
+          <span>${esc(fmtBytes(totalBytes))}</span>
+          <span class="mono">${esc(c.runtime ? `${c.runtime.runtimeKind}@${c.runtime.runtimeVersion}` : '-')}</span>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <div class="row" style="gap:5px">${locs}</div>
+          <span class="mono" style="color:var(--dim)" title="${esc(c.manifestHash)}">${esc((c.manifestHash || '').slice(0, 22))}…</span>
+        </div>
+      </div>`;
+    }).join('');
+  setHTML('cartridgesList', cHtml);
+}
+
+function renderLedger(ov) {
+  const latches = ov.latches || [];
+  const activeLatchCount = latches.filter(l => l.active).length;
+  document.getElementById('latchCountBadge').textContent = String(activeLatchCount);
+
+  const lHtml = !latches.length
+    ? `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:12px">${esc(t('noLatches'))}</td></tr>`
+    : latches.map(l => {
+      const act = l.active
+        ? `<button class="sm" data-act="clearLatch" data-id="${esc(l.latchId)}" data-scope="${esc(l.scope)}" data-target="${esc(l.targetId || '')}">${esc(t('clear'))}</button>`
+        : '-';
+      return `<tr>
+        <td class="mono">${esc(l.latchId)}</td>
+        <td>${esc(tEnum(l.scope))}</td>
+        <td class="mono">${esc(l.targetId || '*')}</td>
+        <td><span class="badge ${l.active ? 'bad' : 'muted'}">${esc(l.active ? t('yes') : t('no'))}</span></td>
+        <td class="mono">${esc(l.reason)}</td>
+        <td class="mono num" style="color:var(--muted)">${esc(fmtTimeShort(l.updatedAt))}</td>
+        <td>${act}</td>
+      </tr>`;
+    }).join('');
+  setHTML('latchesBody', lHtml);
+
+  for (const key of ['all', 'completed', 'aborted', 'faulted']) {
+    document.getElementById('cf-' + key).classList.toggle('active', closureFilter === key);
+  }
+  const closures = (ov.closures || []).filter(r => closureFilter === 'all' || r.outcome === closureFilter);
+  const cHtml = !closures.length
+    ? `<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:14px">${esc(t('noClosures'))}</td></tr>`
+    : closures.map(r => `<tr>
+      <td class="mono">${esc(r.recordId)}</td>
+      <td class="mono">${esc(r.sessionId)}</td>
+      <td class="mono">${esc(r.experienceId)}/${esc(r.releaseId)}</td>
+      <td class="mono">${esc(r.zoneId)}</td>
+      <td><span class="badge ${statusBadgeClass(r.outcome)}">${esc(tEnum(r.outcome))}</span></td>
+      <td class="mono">${esc((r.participatingDeviceIds || []).join(', '))}</td>
+      <td class="num">${(r.seatSwaps || []).length}</td>
+      <td class="mono num" style="color:var(--muted)">${esc(fmtTimeShort(r.startedAt))}</td>
+      <td class="mono num" style="color:var(--muted)">${esc(fmtTimeShort(r.endedAt))}</td>
+      <td class="mono" style="color:#fca5a5">${esc(r.faultSummary || '-')}</td>
+    </tr>`).join('');
+  setHTML('closuresBody', cHtml);
+}
+
+function computeAlertCount(ov) {
+  let n = (ov.latches || []).filter(l => l.active).length;
+  for (const h of ov.headsets || []) {
+    if (h.registration.status !== 'active' || !h.online) continue;
+    const tel = h.telemetry || {};
+    if (tel.trackingHealth !== 'ready' || tel.networkHealth !== 'ok' || (tel.batteryPercent != null && tel.batteryPercent < 20)) n++;
+  }
+  const poses = ov.livePoses || [];
+  for (let i = 0; i < poses.length; i++) {
+    for (let j = i + 1; j < poses.length; j++) {
+      const a = poses[i], b = poses[j];
+      if (!a.trackingMapId || a.trackingMapId !== b.trackingMapId) continue;
+      if (Math.hypot(a.positionM.x - b.positionM.x, a.positionM.z - b.positionM.z) <= 1.5) n++;
+    }
+  }
+  return n;
 }
 
 function render(ov) {
   lastData = ov;
-  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('loginWrap').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
+
+  const headsets = ov.headsets || [];
+  const activeHeadsets = headsets.filter(h => h.registration.status === 'active');
+  const onlineCount = activeHeadsets.filter(h => h.online).length;
+  const activeSessions = getActiveSessions(ov);
+  const activeLatches = (ov.latches || []).filter(l => l.active);
+  const alerts = computeAlertCount(ov);
+
   document.getElementById('epochBadge').textContent = t('epochBadge', { n: ov.hostEpoch });
-  document.getElementById('countBadge').textContent = t('countBadge', { n: ov.headsets.length });
+  const ob = document.getElementById('onlineBadge');
+  ob.textContent = t('onlineBadge', { on: onlineCount, total: activeHeadsets.length });
+  ob.className = 'badge num ' + (activeHeadsets.length && onlineCount === activeHeadsets.length ? 'ok' : (onlineCount > 0 ? 'warn' : 'muted'));
+
+  const ab = document.getElementById('activeSesBadge');
+  ab.textContent = t('activeBadge', { n: activeSessions.length });
+  ab.className = 'badge num ' + (activeSessions.length > 0 ? 'info' : 'muted');
+
+  const al = document.getElementById('alertBadge');
+  if (alerts > 0) {
+    al.textContent = '⚠ ' + t('alertBadge', { n: alerts });
+    al.className = 'badge num ' + (activeLatches.length > 0 ? 'bad' : 'warn');
+  } else {
+    al.classList.add('hidden');
+  }
+
   document.getElementById('poseBadge').textContent = t('poseBadge', { n: (ov.livePoses || []).length });
+  document.getElementById('tabCount-ops').textContent = String(activeSessions.length);
+  document.getElementById('tabCount-fleet').textContent = `${onlineCount}/${activeHeadsets.length}`;
+  document.getElementById('tabCount-catalog').textContent = `${(ov.zones || []).length}·${(ov.cartridges || []).length}`;
+  const lCountEl = document.getElementById('tabCount-ledger');
+  lCountEl.textContent = activeLatchCountLabel((ov.closures || []).length, activeLatches.length);
+  lCountEl.className = 'tab-count num' + (activeLatches.length > 0 ? ' bad' : '');
 
   const cb = document.getElementById('circuitBanner');
   if (ov.circuitOpen) {
@@ -792,67 +1869,35 @@ function render(ov) {
   } else {
     cb.classList.add('hidden');
   }
+  const lb = document.getElementById('latchBanner');
+  if (activeLatches.length > 0) {
+    lb.classList.remove('hidden');
+    document.getElementById('latchBannerText').textContent = t('latchBanner', { n: activeLatches.length });
+  } else {
+    lb.classList.add('hidden');
+  }
 
-  const venueStop = ov.latches.find(l => l.scope === 'venue' && l.active);
+  const venueStop = activeLatches.find(l => l.scope === 'venue');
   document.getElementById('estopBtn').textContent = venueStop ? t('estopClear') : t('estopTrigger');
 
-  drawRadar(ov);
+  rebuildSelects(ov, false);
 
-  document.getElementById('headsetsBody').innerHTML = ov.headsets.map(h => {
-    const tData = h.telemetry || {};
-    const d = h.desired || {};
-    const o = h.observed || {};
-    const onlineBadge = h.online
-      ? `<span class="badge ok">${esc(t('online'))}</span>`
-      : `<span class="badge bad">${esc(t('offline'))}</span>`;
-    const act = h.registration.status === 'active'
-      ? `<button class="danger" data-act="revoke" data-id="${esc(h.registration.deviceId)}">${esc(t('revoke'))}</button>`
-      : '-';
-    return `<tr>
-      <td>${esc(h.registration.deviceId)}</td>
-      <td>${esc(tEnum(h.registration.status))}</td>
-      <td>${onlineBadge}</td>
-      <td>${esc(tEnum(tData.trackingHealth))}</td>
-      <td>${esc(tEnum(tData.networkHealth))}</td>
-      <td>${tData.batteryPercent ?? '-'}%</td>
-      <td>${esc(tEnum(d.mode))} g${d.generation ?? 0}</td>
-      <td>${esc(tEnum(o.mode))} g${o.appliedGeneration ?? 0}</td>
-      <td>${act}</td>
-    </tr>`;
-  }).join('');
+  if (activeTab === 'ops') {
+    drawRadar(ov);
+    renderRadarInspectBar(ov);
+    renderSeatPicker(ov);
+    renderActiveSessions(ov);
+  } else if (activeTab === 'fleet') {
+    renderFleet(ov);
+  } else if (activeTab === 'catalog') {
+    renderCatalog(ov);
+  } else if (activeTab === 'ledger') {
+    renderLedger(ov);
+  }
+}
 
-  rebuildDropdowns(ov, false);
-
-  document.getElementById('sessionsBody').innerHTML = ov.sessions.map(s => {
-    const seats = s.seats.map(x => `#${x.seatIndex}:${x.deviceId}${x.locale ? '(' + x.locale + ')' : ''}`).join(', ');
-    const zoneCell = s.locale ? `${s.zoneId} [${s.locale}]` : s.zoneId;
-    let acts = '';
-    const sidEsc = esc(s.sessionId);
-    if (s.status === 'staging' || s.status === 'ready_barrier') {
-      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/start">${esc(t('start'))}</button> `;
-      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/abort">${esc(t('abort'))}</button>`;
-    } else if (s.status === 'running') {
-      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/pause">${esc(t('pause'))}</button> `;
-      acts += `<button data-act="swap" data-sid="${sidEsc}">${esc(t('swap'))}</button> `;
-      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('close'))}</button>`;
-    } else if (s.status === 'paused') {
-      acts += `<button data-act="post" data-path="/api/v1/sessions/${sidEsc}/resume">${esc(t('resume'))}</button> `;
-      acts += `<button data-act="swap" data-sid="${sidEsc}">${esc(t('swap'))}</button> `;
-      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="aborted">${esc(t('close'))}</button>`;
-    } else if (s.status === 'ending') {
-      acts += `<button class="danger" data-act="post" data-path="/api/v1/sessions/${sidEsc}/close" data-outcome="completed">${esc(t('retryClose'))}</button>`;
-    }
-    return `<tr><td>${esc(s.sessionId)}</td><td>${esc(tEnum(s.status))}</td><td>${esc(zoneCell)}</td><td>${esc(seats)}</td><td>${s.swapHistory.length}</td><td>${acts}</td></tr>`;
-  }).join('');
-
-  document.getElementById('latchesBody').innerHTML = ov.latches.map(l => {
-    const act = l.active ? `<button data-act="clearLatch" data-id="${esc(l.latchId)}" data-scope="${esc(l.scope)}" data-target="${esc(l.targetId || '')}">${esc(t('clear'))}</button>` : '-';
-    return `<tr><td>${esc(l.latchId)}</td><td>${esc(tEnum(l.scope))}</td><td>${esc(l.targetId || '*')}</td><td>${esc(l.active ? t('yes') : t('no'))}</td><td>${esc(l.reason)}</td><td>${act}</td></tr>`;
-  }).join('');
-
-  document.getElementById('closuresBody').innerHTML = ov.closures.map(r =>
-    `<tr><td>${esc(r.recordId)}</td><td>${esc(r.sessionId)}</td><td>${esc(tEnum(r.outcome))}</td><td>${esc((r.participatingDeviceIds||[]).join(','))}</td><td>${(r.seatSwaps||[]).length}</td><td>${esc(r.startedAt)}</td><td>${esc(r.endedAt)}</td></tr>`
-  ).join('');
+function activeLatchCountLabel(closuresLen, latchLen) {
+  return latchLen > 0 ? `${closuresLen} · !${latchLen}` : String(closuresLen);
 }
 
 async function refresh() {
@@ -869,70 +1914,16 @@ async function refresh() {
   }
 }
 
-document.getElementById('app').addEventListener('click', ev => {
-  const btn = ev.target.closest('button[data-act]');
-  if (!btn) return;
-  const act = btn.dataset.act;
-  if (act === 'revoke') revoke(btn.dataset.id);
-  else if (act === 'post') post(btn.dataset.path, btn.dataset.outcome ? { outcome: btn.dataset.outcome } : {});
-  else if (act === 'swap') swapPrompt(btn.dataset.sid);
-  else if (act === 'clearLatch') clearLatch(btn.dataset.id, btn.dataset.scope, btn.dataset.target);
-});
-
-function fillOnline() {
-  if (!lastData) return;
-  const ids = (lastData.headsets || []).filter(h => h.online && h.registration.status === 'active').map(h => h.registration.deviceId);
-  document.getElementById('launchSeats').value = ids.join(',');
-}
-
-async function post(path, body = {}) {
-  try { await api(path, 'POST', body); await refresh(); }
-  catch (e) { alert(e.message); }
-}
-
-async function revoke(id) {
-  if (!confirm(t('confirmRevoke', { id }))) return;
-  await post('/api/v1/headsets/' + encodeURIComponent(id) + '/revoke');
-}
-
-async function toggleVenueEstop() {
-  const venueStop = lastData && lastData.latches.find(l => l.scope === 'venue' && l.active);
-  if (venueStop) {
-    if (!confirm(t('confirmClearEstop'))) return;
-    await post('/api/v1/latches', { latchId: venueStop.latchId, scope: 'venue', active: false, reason: 'operator_clear' });
-    return;
+async function post(path, body = {}, okMsg = '') {
+  try {
+    await api(path, 'POST', body);
+    if (okMsg) showToast(okMsg, 'ok');
+    await refresh();
+    return true;
+  } catch (e) {
+    showToast(e.message, 'err');
+    return false;
   }
-  if (!confirm(t('confirmEstop1'))) return;
-  if (!confirm(t('confirmEstop2'))) return;
-  await post('/api/v1/latches', { latchId: 'venue_estop', scope: 'venue', active: true, reason: 'operator_estop' });
-}
-
-async function clearLatch(id, scope, targetId) {
-  const payload = { latchId: id, scope, active: false, reason: 'operator_clear' };
-  if (targetId) payload.targetId = targetId;
-  await post('/api/v1/latches', payload);
-}
-
-async function swapPrompt(sid) {
-  const seatIndex = Number(prompt(t('promptSeatIndex'), '0'));
-  const fromDeviceId = prompt(t('promptFromDev'));
-  const toDeviceId = prompt(t('promptToDev'));
-  if (!fromDeviceId || !toDeviceId) return;
-  await post('/api/v1/sessions/' + encodeURIComponent(sid) + '/swap', { seatIndex, fromDeviceId, toDeviceId, reason: 'operator_swap' });
-}
-
-function parseSeatInput(raw) {
-  return raw.split(',').map(s => s.trim()).filter(Boolean).map((entry, idx) => {
-    const colon = entry.indexOf(':');
-    if (colon >= 0) {
-      const deviceId = entry.slice(0, colon).trim();
-      const seatLocale = entry.slice(colon + 1).trim();
-      const seat = { seatIndex: idx, deviceId };
-      if (seatLocale) seat.locale = seatLocale;
-      return seat;
-    }
-    return { seatIndex: idx, deviceId: entry };
-  });
 }
 
 async function quickLaunch() {
@@ -942,29 +1933,302 @@ async function quickLaunch() {
     const mh = document.getElementById('launchCart').value;
     const zoneId = document.getElementById('launchZone').value;
     const sesLocale = document.getElementById('launchLocale').value;
-    const seats = parseSeatInput(document.getElementById('launchSeats').value);
     const cart = lastData && lastData.cartridges.find(c => c.manifestHash === mh);
-    if (!cart || !zoneId || !seats.length || seats.some(s => !s.deviceId)) {
+    if (!cart || !zoneId || !selectedSeats.length) {
       throw new Error(t('launchErrMissing'));
     }
+    const seats = selectedSeats.map((s, idx) => {
+      const item = { seatIndex: idx, deviceId: s.deviceId };
+      if (s.locale) item.locale = s.locale;
+      return item;
+    });
     const gid = 'gr_' + Date.now();
     await api('/api/v1/grants', 'POST', { grantId: gid, issuer: 'web_ops', experienceId: cart.experienceId, seatCount: seats.length });
     const sid = 'ses_' + Date.now();
-    const payload = {
-      sessionId: sid, grantIds: [gid], zoneId, manifestHash: mh, seats,
-    };
+    const payload = { sessionId: sid, grantIds: [gid], zoneId, manifestHash: mh, seats };
     if (sesLocale) payload.locale = sesLocale;
     await api('/api/v1/sessions', 'POST', payload);
-    launchMsgState = { key: 'launchedMsg', params: { id: sid } };
+    selectedSeats = [];
+    lastSelectedSeatsSig = '';
+    inspectedSessionId = sid;
+    launchMsgState = { key: 'launchedMsg', params: { id: sid }, kind: 'ok' };
     updateLaunchMsg();
+    showToast(t('launchedMsg', { id: sid }), 'ok');
     await refresh();
   } catch (e) {
-    launchMsgState = { key: 'errorPrefix', params: { msg: e.message } };
+    launchMsgState = { key: 'errorPrefix', params: { msg: e.message }, kind: 'err' };
     updateLaunchMsg();
+    showToast(e.message, 'err');
   }
 }
 
+function openSwapModal(sid) {
+  if (!lastData) return;
+  const ses = getActiveSessions(lastData).find(s => s.sessionId === sid);
+  if (!ses) return;
+  swapSessionId = sid;
+  document.getElementById('swapModalMeta').textContent = `${sid} · ${ses.zoneId}`;
+  document.getElementById('swapErr').textContent = '';
+
+  const seatSel = document.getElementById('swapSeatSel');
+  seatSel.innerHTML = (ses.seats || []).map(x => `<option value="${x.seatIndex}" data-from="${esc(x.deviceId)}">#${x.seatIndex} · ${esc(x.deviceId)}${x.locale ? ' (' + esc(x.locale) + ')' : ''}</option>`).join('');
+
+  const busyMap = getBusyDeviceSet(lastData);
+  const spares = (lastData.headsets || []).filter(h => isHeadsetIdleReady(lastData, h, busyMap));
+  const toSel = document.getElementById('swapToSel');
+  toSel.innerHTML = spares.map(h => `<option value="${esc(h.registration.deviceId)}">${esc(h.registration.deviceId)} (${h.telemetry.batteryPercent}%)</option>`).join('');
+  document.getElementById('swapEmptyHint').classList.toggle('hidden', spares.length > 0);
+  document.getElementById('btnSwapSubmit').disabled = spares.length === 0;
+  document.getElementById('swapModal').classList.remove('hidden');
+}
+
+function closeSwapModal() {
+  swapSessionId = '';
+  document.getElementById('swapModal').classList.add('hidden');
+}
+
+async function submitSwapModal() {
+  const errEl = document.getElementById('swapErr');
+  errEl.textContent = '';
+  const seatSel = document.getElementById('swapSeatSel');
+  const seatOpt = seatSel.options[seatSel.selectedIndex];
+  const toDeviceId = document.getElementById('swapToSel').value;
+  const reason = document.getElementById('swapReasonSel').value || 'operator_swap';
+  if (!swapSessionId || !seatOpt || !toDeviceId) return;
+  const seatIndex = Number(seatOpt.value);
+  const fromDeviceId = seatOpt.dataset.from;
+  try {
+    await api('/api/v1/sessions/' + encodeURIComponent(swapSessionId) + '/swap', 'POST', {
+      seatIndex, fromDeviceId, toDeviceId, reason,
+    });
+    closeSwapModal();
+    showToast(t('swapDone', { from: fromDeviceId, to: toDeviceId }), 'ok');
+    await refresh();
+  } catch (e) {
+    errEl.textContent = e.message;
+  }
+}
+
+function openConfirmModal(cfg) {
+  confirmAction = cfg.onConfirm;
+  document.getElementById('confirmModalCard').className = 'modal' + (cfg.danger ? ' danger' : '');
+  document.getElementById('confirmTitle').textContent = cfg.title;
+  document.getElementById('confirmBody').textContent = cfg.body;
+  const submitBtn = document.getElementById('btnConfirmSubmit');
+  submitBtn.textContent = cfg.confirmLabel;
+  submitBtn.className = cfg.danger ? 'danger' : 'primary';
+
+  const checkWrap = document.getElementById('confirmCheckWrap');
+  const checkBox = document.getElementById('confirmCheck');
+  checkBox.checked = false;
+  if (cfg.checkText) {
+    checkWrap.classList.remove('hidden');
+    document.getElementById('confirmCheckText').textContent = cfg.checkText;
+    submitBtn.disabled = true;
+  } else {
+    checkWrap.classList.add('hidden');
+    submitBtn.disabled = false;
+  }
+  document.getElementById('confirmModal').classList.remove('hidden');
+}
+
+function closeConfirmModal() {
+  confirmAction = null;
+  document.getElementById('confirmModal').classList.add('hidden');
+}
+
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
+
+function exportClosuresCsv() {
+  if (!lastData) return;
+  const list = (lastData.closures || []).filter(r => closureFilter === 'all' || r.outcome === closureFilter);
+  const header = ['recordId', 'sessionId', 'experienceId', 'releaseId', 'zoneId', 'outcome', 'participatingDeviceIds', 'swapCount', 'startedAt', 'endedAt', 'faultSummary'];
+  const lines = [header.join(',')];
+  for (const r of list) {
+    lines.push([
+      r.recordId, r.sessionId, r.experienceId, r.releaseId, r.zoneId, r.outcome,
+      (r.participatingDeviceIds || []).join(';'), (r.seatSwaps || []).length,
+      r.startedAt, r.endedAt, r.faultSummary || '',
+    ].map(csvCell).join(','));
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `spatialcue-closures-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(t('csvExported', { n: list.length }), 'ok');
+}
+
+// Unified event delegation (zero inline onclick strings)
+document.addEventListener('click', ev => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act;
+  if (act === 'login') login();
+  else if (act === 'refresh') refresh();
+  else if (act === 'gotoTab') gotoTab(btn.dataset.tab);
+  else if (act === 'quickLaunch') quickLaunch();
+  else if (act === 'toggleSeat') {
+    const id = btn.dataset.id;
+    const idx = selectedSeats.findIndex(s => s.deviceId === id);
+    if (idx >= 0) selectedSeats.splice(idx, 1);
+    else selectedSeats.push({ deviceId: id, locale: '' });
+    if (lastData) renderSeatPicker(lastData);
+    if (lastData) renderRadarInspectBar(lastData);
+  } else if (act === 'removeSeat') {
+    selectedSeats.splice(Number(btn.dataset.idx), 1);
+    if (lastData) renderSeatPicker(lastData);
+  } else if (act === 'selectAllReady') {
+    if (!lastData) return;
+    const busyMap = getBusyDeviceSet(lastData);
+    const readyIds = (lastData.headsets || []).filter(h => isHeadsetIdleReady(lastData, h, busyMap)).map(h => h.registration.deviceId);
+    const existing = new Map(selectedSeats.map(s => [s.deviceId, s.locale]));
+    selectedSeats = readyIds.map(id => ({ deviceId: id, locale: existing.get(id) || '' }));
+    renderSeatPicker(lastData);
+  } else if (act === 'clearSeats') {
+    selectedSeats = [];
+    if (lastData) renderSeatPicker(lastData);
+  } else if (act === 'inspectSession') {
+    inspectedSessionId = btn.dataset.sid;
+    if (lastData) { renderActiveSessions(lastData); refreshRoom(lastData); }
+  } else if (act === 'post') {
+    post(btn.dataset.path, btn.dataset.outcome ? { outcome: btn.dataset.outcome } : {}, t('toastOk'));
+  } else if (act === 'openSwap') {
+    openSwapModal(btn.dataset.sid);
+  } else if (act === 'closeSwap') {
+    closeSwapModal();
+  } else if (act === 'submitSwap') {
+    submitSwapModal();
+  } else if (act === 'fleetFilter') {
+    fleetFilter = btn.dataset.filter;
+    if (lastData) renderFleet(lastData);
+  } else if (act === 'closureFilter') {
+    closureFilter = btn.dataset.filter;
+    if (lastData) renderLedger(lastData);
+  } else if (act === 'exportCsv') {
+    exportClosuresCsv();
+  } else if (act === 'clearLatch') {
+    const payload = { latchId: btn.dataset.id, scope: btn.dataset.scope, active: false, reason: 'operator_clear' };
+    if (btn.dataset.target) payload.targetId = btn.dataset.target;
+    post('/api/v1/latches', payload, t('toastOk'));
+  } else if (act === 'createLatch') {
+    const scope = document.getElementById('latchScopeSel').value;
+    const targetId = document.getElementById('latchTargetSel').value;
+    const reason = (document.getElementById('latchReasonInput').value || 'manual_estop').trim();
+    if (!targetId) return;
+    post('/api/v1/latches', { latchId: `${scope}_${targetId}_estop`, scope, targetId, active: true, reason }, t('toastOk'));
+  } else if (act === 'estop') {
+    const venueStop = lastData && (lastData.latches || []).find(l => l.scope === 'venue' && l.active);
+    if (venueStop) {
+      openConfirmModal({
+        title: t('confirmTitleClearEstop'),
+        body: t('confirmBodyClearEstop'),
+        confirmLabel: t('confirmBtnClear'),
+        danger: false,
+        onConfirm: () => post('/api/v1/latches', { latchId: venueStop.latchId, scope: 'venue', active: false, reason: 'operator_clear' }, t('toastOk')),
+      });
+    } else {
+      openConfirmModal({
+        title: t('confirmTitleEstop'),
+        body: t('confirmBodyEstop'),
+        checkText: t('confirmCheckEstop'),
+        confirmLabel: t('confirmBtnEstop'),
+        danger: true,
+        onConfirm: () => post('/api/v1/latches', { latchId: 'venue_estop', scope: 'venue', active: true, reason: 'operator_estop' }, t('toastOk')),
+      });
+    }
+  } else if (act === 'confirmRevoke') {
+    const id = btn.dataset.id;
+    openConfirmModal({
+      title: t('confirmTitleRevoke', { id }),
+      body: t('confirmBodyRevoke'),
+      confirmLabel: t('confirmBtnRevoke'),
+      danger: true,
+      onConfirm: () => post('/api/v1/headsets/' + encodeURIComponent(id) + '/revoke', {}, t('toastOk')),
+    });
+  } else if (act === 'confirmZoneEstop') {
+    const id = btn.dataset.id;
+    openConfirmModal({
+      title: t('confirmTitleZoneEstop', { id }),
+      body: t('confirmBodyZoneEstop'),
+      confirmLabel: t('confirmBtnStop'),
+      danger: true,
+      onConfirm: () => post('/api/v1/latches', { latchId: `zone_${id}_estop`, scope: 'zone', targetId: id, active: true, reason: 'operator_zone_estop' }, t('toastOk')),
+    });
+  } else if (act === 'confirmDeviceEstop') {
+    const id = btn.dataset.id;
+    openConfirmModal({
+      title: t('confirmTitleDevEstop', { id }),
+      body: t('confirmBodyDevEstop'),
+      confirmLabel: t('confirmBtnStop'),
+      danger: true,
+      onConfirm: () => post('/api/v1/latches', { latchId: `device_${id}_estop`, scope: 'device', targetId: id, active: true, reason: 'operator_device_estop' }, t('toastOk')),
+    });
+  } else if (act === 'closeConfirm') {
+    closeConfirmModal();
+  } else if (act === 'submitConfirm') {
+    const fn = confirmAction;
+    closeConfirmModal();
+    if (fn) fn();
+  }
+});
+
+document.addEventListener('change', ev => {
+  const el = ev.target;
+  if (el.id === 'langSel' || el.id === 'loginLangSel') setLang(el.value);
+  else if (el.id === 'radarZoneSel' && lastData) drawRadar(lastData);
+  else if (el.id === 'latchScopeSel' && lastData) rebuildSelects(lastData, true);
+  else if (el.id === 'confirmCheck') document.getElementById('btnConfirmSubmit').disabled = !el.checked;
+  else if (el.dataset && el.dataset.seatLocaleIdx !== undefined) {
+    const idx = Number(el.dataset.seatLocaleIdx);
+    if (selectedSeats[idx]) {
+      selectedSeats[idx].locale = el.value;
+      lastSelectedSeatsSig = lang + ':' + selectedSeats.map(s => `${s.deviceId}:${s.locale}`).join(',');
+    }
+  }
+});
+
+document.getElementById('fleetSearch').addEventListener('input', () => {
+  if (lastData && activeTab === 'fleet') renderFleet(lastData);
+});
+
+document.getElementById('tok').addEventListener('keydown', ev => {
+  if (ev.key === 'Enter') login();
+});
+
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') {
+    if (!document.getElementById('swapModal').classList.contains('hidden')) closeSwapModal();
+    if (!document.getElementById('confirmModal').classList.contains('hidden')) closeConfirmModal();
+  }
+});
+
+document.getElementById('radarCanvas').addEventListener('click', ev => {
+  const canvas = ev.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+  const mx = (ev.clientX - rect.left) * (canvas.width / rect.width);
+  const my = (ev.clientY - rect.top) * (canvas.height / rect.height);
+  let best = null, bestD = 20;
+  for (const d of lastRenderedDots) {
+    const dist = Math.hypot(mx - d.x, my - d.y);
+    if (dist < bestD) { bestD = dist; best = d.deviceId; }
+  }
+  inspectedDeviceId = best || '';
+  if (lastData) {
+    drawRadar(lastData);
+    renderRadarInspectBar(lastData);
+  }
+});
+
 applyStaticI18n();
+applyTabUI();
 refresh();
 </script>
 </body>
